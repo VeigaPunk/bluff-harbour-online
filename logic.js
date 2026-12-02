@@ -10,12 +10,18 @@ export const config = {
   botThinkTicks: [8, 18],     // bots (and disconnected humans, via the advisor) act after this many ticks
   revealTicks: 45,            // cups stay up this long unless every connected live human sends `continue`
   timeoutRevealTicks: 20,     // pause after a timeout forfeit
-  temperaments: {             // callBelow: call when P(standing bid true) < callBelow; bluff: chance of an unsupported raise
-    cautious: { callBelow: 0.48, bluff: 0.05, exactAbove: 0.40 },
-    steady:   { callBelow: 0.40, bluff: 0.12, exactAbove: 0.36 },
-    sly:      { callBelow: 0.36, bluff: 0.25, exactAbove: 0.34 },
-    bold:     { callBelow: 0.28, bluff: 0.32, exactAbove: 0.30 },
-    reckless: { callBelow: 0.20, bluff: 0.45, exactAbove: 0.28 },
+  // Public table read of each temperament: callBelow is the own-dice chance below
+  // which it usually calls, bluff how often its bids outrun its dice, exactAbove
+  // the exact-call chance it needs. The rest bends the shared move values:
+  // callBias (+ calls less), risk (weight on being caught), lie (bonus for bids
+  // on faces it holds few of), ones (bonus for ones bids), push (bonus for raising
+  // the quantity), noise (how loosely it picks among good moves).
+  temperaments: {
+    cautious: { callBelow: 0.46, bluff: 0.05, exactAbove: 0.38, callBias: -0.062, risk: 1.247, lie: -0.064, ones: -0.05, push: 0, noise: 0.02 },
+    steady:   { callBelow: 0.42, bluff: 0.12, exactAbove: 0.34, callBias: 0, risk: 1, lie: -0.02, ones: -0.04, push: 0, noise: 0.025 },
+    sly:      { callBelow: 0.40, bluff: 0.25, exactAbove: 0.32, callBias: -0.012, risk: 0.888, lie: 0.052, ones: 0.024, push: 0, noise: 0.029 },
+    bold:     { callBelow: 0.36, bluff: 0.30, exactAbove: 0.30, callBias: 0.007, risk: 0.861, lie: 0.023, ones: -0.03, push: 0.047, noise: 0.04 },
+    reckless: { callBelow: 0.32, bluff: 0.40, exactAbove: 0.28, callBias: 0.03, risk: 0.8, lie: 0.07, ones: -0.03, push: 0.05, noise: 0.035 },
   },
   botRoster: [                // seat names, in fill order; bot ids are 'bot-1'...'bot-5'
     { name: 'Old Mags', temper: 'cautious' },
@@ -188,267 +194,405 @@ function tailProb(dist, n, need) {
   return Math.min(1, Math.max(0, a + (b - a) * frac));
 }
 
-function pmfProb(dist, n, need) {
-  if (need < 0 || need > n) return 0;
-  const lo = Math.floor(need);
-  const frac = need - lo;
-  const a = dist.pmf[lo];
-  const b = lo + 1 <= n ? dist.pmf[lo + 1] : 0;
-  return Math.min(1, Math.max(0, a + (b - a) * frac));
+// ---------- hand beliefs: own dice + public bids + public reveal memory ----------
+// The advisor and the bots share one model. For every other live seat it keeps
+// a posterior over that seat's hand: every multiset of its dice count, weighted
+// by its chance and by how well it explains the faces that seat bid this round
+// (a seat leans towards bidding faces it holds; how strongly is learned from
+// earlier reveals). Convolving those posteriors gives the unknown count of any
+// face. Inputs: the acting seat's own dice, seat counts, history, rules and the
+// public reveal memory `state.reads` — never another seat's hidden dice.
+
+const TUNE = { future: 0.2, futurePow: 0.8, squeeze: 0.35, lean: 1.3, honest: 0.9, leanPrior: 6, curvePrior: 3, curveSoft: 0.07, rival: 0.8, rivalPow: 1, humanCall: 0.45, look: 1, lookPow: 1, floor: -0.2 };
+const HAND_CACHE = new Map();
+const CALL_BINS = 5;
+
+function handTable(k, wild) {
+  const key = k + (wild ? 'w' : 'p');
+  const cached = HAND_CACHE.get(key);
+  if (cached) return cached;
+  const fact = [1];
+  for (let i = 1; i <= k; i++) fact[i] = fact[i - 1] * i;
+  const denom = Math.pow(6, k);
+  const hands = [];
+  const c = [0, 0, 0, 0, 0, 0, 0];
+  const push = () => {
+    let w = fact[k] / denom;
+    const m = [0, 0, 0, 0, 0, 0, 0];
+    const s = [0, 0, 0, 0, 0, 0, 0];
+    for (let f = 1; f <= 6; f++) {
+      w /= fact[c[f]];
+      m[f] = wild && f !== 1 ? c[f] + c[1] : c[f];
+      // A ones bid under wild ones needs half the quantity, so ones weigh double.
+      s[f] = wild && f === 1 ? 2 * c[1] : m[f];
+    }
+    hands.push({ w, m, s });
+  };
+  const rec = (face, left) => {
+    if (face === 6) {
+      c[6] = left;
+      push();
+      return;
+    }
+    for (let x = 0; x <= left; x++) {
+      c[face] = x;
+      rec(face + 1, left - x);
+    }
+  };
+  rec(1, k);
+  HAND_CACHE.set(key, hands);
+  return hands;
 }
 
-// Another seat bidding a face this round is mild evidence it holds that face.
-// One virtual die per distinct supporting seat, capped so history cannot dominate.
-function inferredSupport(state, idx, face) {
-  const seen = {};
+function convolve(a, b) {
+  const out = new Float64Array(a.length + b.length - 1);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === 0) continue;
+    for (let j = 0; j < b.length; j++) out[i + j] += a[i] * b[j];
+  }
+  return out;
+}
+
+function suffix(pmf) {
+  const out = new Float64Array(pmf.length + 1);
+  for (let i = pmf.length - 1; i >= 0; i--) out[i] = out[i + 1] + pmf[i];
+  return out;
+}
+
+function tailAt(suf, need) {
+  if (need <= 0) return 1;
+  if (need >= suf.length - 1) return 0;
+  return Math.min(1, suf[need]);
+}
+
+// Public reveal memory, one entry per seat: how far that seat's bids ran ahead of
+// its own dice (`bids`, `lean`, a sum of z-scores), and how often it called a
+// bid it faced, by the chance that bid had from its own dice (`faced`/`called`,
+// five bins). Counts and sums only; filled from call/exact reveals, never dice.
+function freshRead() {
+  return { bids: 0, lean: 0, faced: [0, 0, 0, 0, 0], called: [0, 0, 0, 0, 0] };
+}
+
+function freshReads(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(freshRead());
+  return out;
+}
+
+function readOf(state, j) {
+  const r = Array.isArray(state.reads) ? state.reads[j] : null;
+  return r && Array.isArray(r.faced) && Array.isArray(r.called) ? r : null;
+}
+
+function temperOf(seat) {
+  return (seat && seat.kind === 'bot' && config.temperaments[seat.temper]) || null;
+}
+
+// Distinct seats other than `exclude` that bid `face` in history[0..upto), plus
+// `extra` (a seat about to bid it); capped so history cannot dominate. This is
+// the simple inference a table reader applies, used to predict their calls.
+function supportFor(history, face, exclude, extra, upto) {
+  let mask = 0;
   let count = 0;
-  if (Array.isArray(state.history)) {
-    for (let i = 0; i < state.history.length; i++) {
-      const h = state.history[i];
-      if (h.face === face && h.seat !== idx && !seen[h.seat]) {
-        seen[h.seat] = true;
-        count += 1;
-      }
-    }
-  }
-  return Math.min(3, count);
-}
-
-// Everything here is derived from the viewer's own dice plus public state.
-function bidStats(state, idx) {
-  const seat = state.seats[idx];
-  const own = seat && Array.isArray(seat.dice) ? seat.dice : [];
-  const n = Math.max(0, totalDice(state) - own.length);
-  const wild = !!state.rules.onesWild;
-  const plain = distribution(n, 'plain');
-  const wildDist = distribution(n, 'wild');
-  const matches = new Array(7);
-  const support = new Array(7);
-  const tables = new Array(7);
-  for (let face = 1; face <= 6; face++) {
-    matches[face] = countFace([own], face, wild);
-    support[face] = inferredSupport(state, idx, face);
-    tables[face] = wild && face !== 1 ? wildDist : plain;
-  }
-  return { n, wild, matches, support, tables };
-}
-
-function trueProbability(st, face, qty) {
-  const need = qty - st.matches[face] - st.support[face];
-  return tailProb(st.tables[face], st.n, need);
-}
-
-function exactProbability(st, face, qty) {
-  const need = qty - st.matches[face] - st.support[face];
-  return pmfProb(st.tables[face], st.n, need);
-}
-
-// Opening: bid the face you hold most of at the largest quantity still at
-// least 60% likely. Under wild ones the faces 2-6 already count your ones, so
-// the most-held face is picked among them; a ones opening is taken instead
-// when its 60% quantity ranks higher in the raise order (ones count double).
-function maxLikelyQty(st, face, total) {
-  for (let q = total; q >= 1; q--) {
-    if (trueProbability(st, face, q) >= 0.6) return q;
-  }
-  return 1;
-}
-
-function openingBid(state, idx) {
-  const st = bidStats(state, idx);
-  const total = totalDice(state);
-  let face = st.wild ? 2 : 1;
-  let best = -1;
-  for (let f = st.wild ? 2 : 1; f <= 6; f++) {
-    if (st.matches[f] > best) {
-      best = st.matches[f];
-      face = f;
-    }
-  }
-  const qty = maxLikelyQty(st, face, total);
-  if (st.wild) {
-    const ones = maxLikelyQty(st, 1, total);
-    if (raises(ones, 1, { qty, face }, true) && trueProbability(st, 1, ones) >= 0.6) {
-      return { type: 'bid', qty: ones, face: 1 };
-    }
-  }
-  return { type: 'bid', qty, face };
-}
-
-function bestRaise(state, idx, st) {
-  const total = totalDice(state);
-  const prev = state.bid;
-  const wild = !!state.rules.onesWild;
-  let best = null;
-  let bestP = -1;
-  for (let qty = 1; qty <= total; qty++) {
-    for (let face = 1; face <= 6; face++) {
-      if (!raises(qty, face, prev, wild)) continue;
-      const p = trueProbability(st, face, qty);
-      if (p > bestP + 1e-12) {
-        bestP = p;
-        best = { type: 'bid', qty, face };
-      }
-    }
-  }
-  return best;
-}
-
-// A bluff goes on a face the bot holds few of. Under wild ones the ones count
-// is not comparable with the other faces' (which include the ones), so the
-// thin face is picked among 2-6 and ones stay with bestRaise.
-function bluffRaise(state, idx, st, ctx) {
-  const total = totalDice(state);
-  const prev = state.bid;
-  const wild = !!state.rules.onesWild;
-  const first = wild ? 2 : 1;
-  let fewest = Infinity;
-  for (let f = first; f <= 6; f++) {
-    if (st.matches[f] < fewest) fewest = st.matches[f];
-  }
-  const pool = [];
-  for (let qty = 1; qty <= total; qty++) {
-    for (let face = first; face <= 6; face++) {
-      if (!raises(qty, face, prev, wild)) continue;
-      if (st.matches[face] !== fewest) continue;
-      if (trueProbability(st, face, qty) < 0.2) continue;
-      pool.push({ qty, face });
-    }
-  }
-  if (!pool.length) return null;
-  const pick = pool[Math.floor(randomFloat(ctx) * pool.length)];
-  return { type: 'bid', qty: pick.qty, face: pick.face };
-}
-
-// ---------- advisor: the `auto` move ----------
-// The advisor weighs three moves in "chance this exchange favours me" terms:
-//   call  — wins with probability 1 - P(standing bid true): the bidder loses a die.
-//   raise — survives with probability P(bid true), discounted by the chance the
-//           next seat calls it (a call on a bid that is actually true is also a win).
-//   exact — a correct call costs every rival a die, a wrong one costs only us.
-// Raising is weighted up because passing the turn moves the risk off our dice;
-// calling is only chosen when the standing bid is clearly weaker than that raise.
-// Everything below is derived from the acting seat's own dice plus public state
-// (seat counts, tempers, the bid, history, rules) — never another seat's dice.
-
-const ADVISOR_RAISE_WEIGHT = 1.8;      // value of a safe raise over a coin-flip call
-const ADVISOR_CALL_RISK_WEIGHT = 0.7;  // cost per unit of next-seat call probability
-
-function advisorSupportCount(state, idx, face) {
-  let seenMask = 0;
-  let count = 0;
-  if (!Array.isArray(state.history)) return 0;
-  for (let i = 0; i < state.history.length; i++) {
-    const h = state.history[i];
+  const end = upto === undefined ? history.length : upto;
+  for (let i = 0; i < end; i++) {
+    const h = history[i];
     const bit = 1 << h.seat;
-    if (h.face === face && h.seat !== idx && (seenMask & bit) === 0) {
-      seenMask |= bit;
+    if (h.face === face && h.seat !== exclude && (mask & bit) === 0) {
+      mask |= bit;
       count += 1;
     }
   }
-  return count;
+  if (extra !== undefined && extra !== exclude && (mask & (1 << extra)) === 0) count += 1;
+  return Math.min(3, count);
 }
 
-// The next seat's call threshold is public: bots advertise their temperament,
-// humans are treated as calling on a half-chance threshold.
-function advisorCallThreshold(state, seatIdx) {
-  const seat = state.seats[seatIdx];
-  if (!seat) return 0.5;
-  if (seat.kind === 'bot') {
-    const temper = config.temperaments[seat.temper] || config.temperaments.steady;
-    return temper.callBelow;
-  }
-  return 0.5;
-}
-
-// Probability the next live seat calls our candidate bid. Their own matches are
-// unknown to us, so integrate over the binomial distribution implied by their
-// public seat count, using the same tail model and support inference they use.
-function advisorNextCallRisk(state, idx, qty, face, supports) {
-  const next = nextLiveFrom(state, idx);
-  if (next < 0) return 0;
-  const nextSeat = state.seats[next];
-  if (!nextSeat) return 0;
-  const threshold = advisorCallThreshold(state, next);
-  const k = Math.max(0, nextSeat.count);
-  const total = totalDice(state);
-  const wild = !!state.rules.onesWild;
-  const pFace = wild && face !== 1 ? 1 / 3 : 1 / 6;
+// The chance a seat holding `k` dice with `m` matches gives a bid of `qty`
+// when it reads the rest of the table as unknown dice plus `sup` support.
+function seatChance(total, k, face, wild, qty, m, sup) {
   const n = Math.max(0, total - k);
-  const dist = distribution(n, wild && face !== 1 ? 'wild' : 'plain');
-  let nextAlready = false;
-  for (let i = 0; i < state.history.length; i++) {
-    const h = state.history[i];
-    if (h.seat === next && h.face === face) {
-      nextAlready = true;
-      break;
-    }
-  }
-  const sup = Math.min(3, supports + (nextAlready ? 0 : 1));
-  // No legal raise left above this bid: the next seat has to call.
-  if (!hasRaise({ qty, face }, total, wild)) return 1;
-  let risk = 0;
-  let pm = Math.pow(1 - pFace, k);
-  for (let m = 0; m <= k; m++) {
-    if (m > 0) pm *= ((k - m + 1) / m) * (pFace / (1 - pFace));
-    const need = qty - m - sup;
-    if (tailProb(dist, n, need) < threshold) risk += pm;
-  }
-  return Math.min(1, Math.max(0, risk));
+  return tailProb(distribution(n, wild && face !== 1 ? 'wild' : 'plain'), n, qty - m - sup);
 }
 
-function chooseAdvisorAction(state, idx) {
-  const bid = state.bid;
-  if (!bid) return openingBid(state, idx);
-  const st = bidStats(state, idx);
+// How strongly seat j's bids follow its dice (softmax sharpness over faces).
+function seatLean(state, j) {
+  const seat = state.seats[j];
+  const temper = temperOf(seat);
+  const h0 = temper ? TUNE.honest * Math.max(0, 1 - 1.5 * temper.bluff) : TUNE.honest;
+  const r = readOf(state, j);
+  const bids = r ? r.bids : 0;
+  const lean = r ? r.lean : 0;
+  const h = (lean + TUNE.leanPrior * h0) / (bids + TUNE.leanPrior);
+  return TUNE.lean * Math.min(2, Math.max(0, h));
+}
 
-  const pTrue = trueProbability(st, bid.face, bid.qty);
-  const total = totalDice(state);
+// Chance seat j calls, at five points of its own-dice chance (0.1 ... 0.9).
+function callRates(state, j) {
+  const seat = state.seats[j];
+  const temper = temperOf(seat);
+  const theta = temper ? temper.callBelow : TUNE.humanCall;
+  const r = readOf(state, j);
+  const rates = new Array(CALL_BINS);
+  for (let b = 0; b < CALL_BINS; b++) {
+    const p = (b + 0.5) / CALL_BINS;
+    const prior = 1 / (1 + Math.exp((p - theta) / TUNE.curveSoft));
+    const faced = r ? r.faced[b] : 0;
+    const called = r ? r.called[b] : 0;
+    rates[b] = (called + TUNE.curvePrior * prior) / (faced + TUNE.curvePrior);
+  }
+  return rates;
+}
+
+function rateAt(rates, p) {
+  const x = p * CALL_BINS - 0.5;
+  if (x <= 0) return rates[0];
+  if (x >= CALL_BINS - 1) return rates[CALL_BINS - 1];
+  const i = Math.floor(x);
+  return rates[i] + (rates[i + 1] - rates[i]) * (x - i);
+}
+
+function callBin(p) {
+  return Math.min(CALL_BINS - 1, Math.max(0, Math.floor(p * CALL_BINS)));
+}
+
+function beliefs(state, idx) {
   const wild = !!state.rules.onesWild;
-  let best = null;
-  let bestScore = -Infinity;
-  for (let qty = 1; qty <= total; qty++) {
-    for (let face = 1; face <= 6; face++) {
-      if (!raises(qty, face, bid, wild)) continue;
-      const p = trueProbability(st, face, qty);
-      const support = advisorSupportCount(state, idx, face);
-      const risk = advisorNextCallRisk(state, idx, qty, face, support);
-      const score = p * ADVISOR_RAISE_WEIGHT - ADVISOR_CALL_RISK_WEIGHT * risk;
-      if (score > bestScore) {
-        bestScore = score;
-        best = { type: 'bid', qty, face };
-      }
+  const total = totalDice(state);
+  const seat = state.seats[idx];
+  const own = seat && Array.isArray(seat.dice) ? seat.dice : [];
+  const ownM = [0, 0, 0, 0, 0, 0, 0];
+  for (let f = 1; f <= 6; f++) ownM[f] = countFace([own], f, wild);
+  const seatPmf = new Array(state.seats.length).fill(null);
+  const history = Array.isArray(state.history) ? state.history : [];
+  for (let j = 0; j < state.seats.length; j++) {
+    const k = state.seats[j].count;
+    if (j === idx || k <= 0) continue;
+    const faces = [];
+    for (let i = 0; i < history.length; i++) {
+      if (history[i].seat === j && faces.indexOf(history[i].face) < 0) faces.push(history[i].face);
     }
-  }
-
-  if (state.rules.exactCall) {
-    const pExact = exactProbability(st, bid.face, bid.qty);
-    const exactEdge = 2 * pExact - 1;
-    if (exactEdge > 0.1 && exactEdge > 1 - pTrue && exactEdge > bestScore) {
-      return { type: 'exact' };
+    const beta = faces.length ? seatLean(state, j) : 0;
+    const acc = [null];
+    if (beta <= 0) {
+      // No usable evidence: each face count is the plain binomial.
+      for (let f = 1; f <= 6; f++) acc.push(distribution(k, wild && f !== 1 ? 'wild' : 'plain').pmf);
+      seatPmf[j] = acc;
+      continue;
     }
+    for (let f = 1; f <= 6; f++) acc.push(new Float64Array(k + 1));
+    // Bid scores are whole numbers up to 2k, so their weights are a table.
+    const lift = new Float64Array(2 * k + 1);
+    for (let s = 0; s <= 2 * k; s++) lift[s] = Math.exp(beta * s);
+    const hands = handTable(k, wild);
+    let sum = 0;
+    for (let h = 0; h < hands.length; h++) {
+      const hand = hands[h];
+      const s = hand.s;
+      const z = lift[s[1]] + lift[s[2]] + lift[s[3]] + lift[s[4]] + lift[s[5]] + lift[s[6]];
+      let w = hand.w;
+      for (let i = 0; i < faces.length; i++) w *= lift[s[faces[i]]] / z;
+      sum += w;
+      for (let f = 1; f <= 6; f++) acc[f][hand.m[f]] += w;
+    }
+    for (let f = 1; f <= 6; f++) for (let m = 0; m <= k; m++) acc[f][m] /= sum;
+    seatPmf[j] = acc;
   }
-
-  if (best && bestScore > 1 - pTrue) return best;
-  return { type: 'call' };
+  const unknown = [null];
+  for (let f = 1; f <= 6; f++) {
+    let pmf = new Float64Array([1]);
+    for (let j = 0; j < seatPmf.length; j++) if (seatPmf[j]) pmf = convolve(pmf, seatPmf[j][f]);
+    unknown.push(pmf);
+  }
+  return { wild, total, ownM, seatPmf, unknown, tails: unknown.map((p) => (p ? suffix(p) : null)) };
 }
 
+function beliefTrue(B, face, qty) {
+  return tailAt(B.tails[face], qty - B.ownM[face]);
+}
+
+function beliefExact(B, face, qty) {
+  const need = qty - B.ownM[face];
+  const pmf = B.unknown[face];
+  return need >= 0 && need < pmf.length ? pmf[need] : 0;
+}
+
+// Every move the seat on turn can make, scored as the chance it costs this
+// seat a die minus a credit (`rival`, shrinking with the table) for each die it
+// costs a rival:
+//   call  — the standing bid is true; else its bidder pays.
+//   exact — a wrong exact call costs us; a right one costs every rival a die.
+//   raise — the next seat calls it: whoever was wrong pays. If the next seat
+//           raises instead, the round goes on and a share of it comes back
+//           (`future`), less when the bid leaves the table hot.
+// The next seat's call chance integrates our belief about its matches with its
+// call curve (temperament prior, then what reveals showed of its calls).
+function scoreMoves(state, idx) {
+  const B = beliefs(state, idx);
+  const { wild, total, ownM } = B;
+  const bid = state.bid;
+  const moves = [];
+  const live = liveSeatIndexes(state).length;
+  const rivals = Math.max(1, live - 1);
+  const rival = TUNE.rival / Math.pow(rivals, TUNE.rivalPow);
+  if (bid) {
+    const pt = beliefTrue(B, bid.face, bid.qty);
+    moves.push({ type: 'call', loss: pt - (1 - pt) * rival, pt: 0, pc: 0 });
+    if (state.rules.exactCall) {
+      const pe = beliefExact(B, bid.face, bid.qty);
+      moves.push({ type: 'exact', loss: 1 - pe - pe * rival * rivals, pt: pe, pc: 0 });
+    }
+  }
+  const next = nextLiveFrom(state, idx);
+  if (next < 0 || next === idx) return moves;
+  const nextK = state.seats[next].count;
+  const rates = callRates(state, next);
+  const future = TUNE.future / Math.pow(rivals, TUNE.futurePow);
+  // Share of a raise-over that comes straight back to us (all of it heads-up).
+  const back = TUNE.look / Math.pow(rivals, TUNE.lookPow);
+  const history = Array.isArray(state.history) ? state.history : [];
+  for (let face = 1; face <= 6; face++) {
+    let excl = new Float64Array([1]);
+    for (let j = 0; j < B.seatPmf.length; j++) {
+      if (j !== next && B.seatPmf[j]) excl = convolve(excl, B.seatPmf[j][face]);
+    }
+    const exclTail = suffix(excl);
+    const nextPmf = B.seatPmf[next][face];
+    const sup = supportFor(history, face, next, idx);
+    const kind = wild && face !== 1 ? 'wild' : 'plain';
+    const pubDist = distribution(total, kind);
+    const nextN = Math.max(0, total - nextK);
+    const nextDist = distribution(nextN, kind);
+    for (let qty = 1; qty <= total; qty++) {
+      if (!raises(qty, face, bid, wild)) continue;
+      const forced = !hasRaise({ qty, face }, total, wild);
+      let pc = 0;
+      let ptc = 0;
+      let pt = 0;
+      let ret = 0;
+      for (let m = 0; m <= nextK; m++) {
+        const pm = nextPmf[m];
+        if (pm === 0) continue;
+        const c = forced ? 1 : rateAt(rates, tailProb(nextDist, nextN, qty - m - sup));
+        const tm = tailAt(exclTail, qty - ownM[face] - m);
+        pc += pm * c;
+        ptc += pm * c * tm;
+        pt += pm * tm;
+        // If it raises instead, assume one more of the same face and that we
+        // then call it or raise on.
+        if (qty < total && c < 1) {
+          const t2 = tailAt(exclTail, qty + 1 - ownM[face] - m);
+          ret += pm * (1 - c) * Math.max(TUNE.floor, Math.min(t2 - (1 - t2) * rival, future));
+        } else ret += pm * (1 - c) * future;
+      }
+      // How hot the table is after this bid, read from public counts alone.
+      const heat = 1 - tailProb(pubDist, total, qty);
+      const after = (1 - back) * future * (1 - TUNE.squeeze * heat) + (pc < 1 ? (back * ret) / (1 - pc) : 0);
+      moves.push({ type: 'bid', qty, face, loss: pc - ptc - ptc * rival + (1 - pc) * after, pt, pc });
+    }
+  }
+  return moves;
+}
+
+function moveAction(m) {
+  return m.type === 'bid' ? { type: 'bid', qty: m.qty, face: m.face } : { type: m.type };
+}
+
+// ---------- advisor: the `auto` move ----------
+// The move with the lowest chance of costing this seat a die. Deterministic.
+function chooseAdvisorAction(state, idx) {
+  const moves = scoreMoves(state, idx);
+  let best = null;
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (!best || m.loss < best.loss - 1e-12 || (Math.abs(m.loss - best.loss) <= 1e-12 && m.pt > best.pt)) best = m;
+  }
+  return best ? moveAction(best) : { type: 'call' };
+}
+
+// ---------- bots: the same core, bent by temperament and mixed by chance ----------
+// Temperament shifts the move values (callBias on calling, risk on being caught,
+// lie for raises on faces the bot holds few of, push for raising the quantity,
+// ones for ones bids), then the bot samples among good moves with ctx.random()
+// at its own `noise` temperature, so no bot plays a fixed pattern.
 function chooseBotAction(state, idx, ctx) {
   const seat = state.seats[idx];
-  const temper = (seat && config.temperaments[seat.temper]) || config.temperaments.steady;
+  const temper = temperOf(seat) || config.temperaments.steady;
+  const moves = scoreMoves(state, idx);
   const roll = randomFloat(ctx);
-  const bid = state.bid;
-  if (!bid) return openingBid(state, idx);
-  const st = bidStats(state, idx);
-  const pTrue = trueProbability(st, bid.face, bid.qty);
-  const pExact = exactProbability(st, bid.face, bid.qty);
-  if (state.rules.exactCall && pExact >= temper.exactAbove && pTrue < 0.5) return { type: 'exact' };
-  if (pTrue < temper.callBelow) return { type: 'call' };
-  if (roll < temper.bluff) {
-    const bluff = bluffRaise(state, idx, st, ctx);
-    if (bluff) return bluff;
+  if (!moves.length) return { type: 'call' };
+  const own = seat && Array.isArray(seat.dice) ? seat.dice : [];
+  const wild = !!state.rules.onesWild;
+  const prev = state.bid;
+  const values = new Array(moves.length);
+  let bestValue = Infinity;
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    let v = m.loss;
+    if (m.type === 'call') v += temper.callBias;
+    else if (m.type === 'exact') v += m.pt < temper.exactAbove ? 1 : temper.callBias;
+    else {
+      v += (temper.risk - 1) * m.pc * (1 - m.pt);
+      const held = countFace([own], m.face, wild);
+      const expected = own.length * (wild && m.face !== 1 ? 1 / 3 : 1 / 6);
+      if (held < expected) v -= temper.lie;
+      if (m.face === 1) v -= temper.ones;
+      if (prev && rankQty(m, wild) > rankQty(prev, wild)) v -= temper.push;
+    }
+    values[i] = v;
+    if (v < bestValue) bestValue = v;
   }
-  return bestRaise(state, idx, st) || { type: 'call' };
+  let sum = 0;
+  const weights = new Array(moves.length);
+  for (let i = 0; i < moves.length; i++) {
+    const w = Math.exp(-(values[i] - bestValue) / temper.noise);
+    weights[i] = w;
+    sum += w;
+  }
+  let pick = roll * sum;
+  for (let i = 0; i < moves.length; i++) {
+    pick -= weights[i];
+    if (pick <= 0) return moveAction(moves[i]);
+  }
+  return moveAction(moves[moves.length - 1]);
+}
+
+// ---------- reveal memory ----------
+// After a call or exact reveal every cup is up, so what each seat held is
+// public: score how far each bid ran ahead of its bidder's dice, and where
+// each seat raised or called by the chance the bid it faced had from its dice.
+function learnFromReveal(state, snapshot, callerIdx, kind) {
+  if (!Array.isArray(state.reads) || state.reads.length !== state.seats.length) state.reads = freshReads(state.seats.length);
+  const wild = !!state.rules.onesWild;
+  const history = state.history;
+  let total = 0;
+  for (let i = 0; i < snapshot.length; i++) total += snapshot[i].length;
+  const faced = (seat, i) => {
+    const prev = history[i];
+    const dice = snapshot[seat];
+    const m = countFace([dice], prev.face, wild);
+    const sup = supportFor(history, prev.face, seat, undefined, i + 1);
+    return callBin(seatChance(total, dice.length, prev.face, wild, prev.qty, m, sup));
+  };
+  for (let i = 0; i < history.length; i++) {
+    const h = history[i];
+    const r = state.reads[h.seat];
+    const dice = snapshot[h.seat];
+    const k = dice.length;
+    if (!r || k === 0) continue;
+    const p = wild && h.face !== 1 ? 1 / 3 : 1 / 6;
+    const z = (countFace([dice], h.face, wild) - k * p) / Math.sqrt(k * p * (1 - p));
+    r.bids += 1;
+    r.lean = Math.round((r.lean + z) * 1000) / 1000;
+    if (i > 0) r.faced[faced(h.seat, i - 1)] += 1;
+  }
+  if (kind === 'call' && history.length) {
+    const r = state.reads[callerIdx];
+    if (r && snapshot[callerIdx].length) {
+      const b = faced(callerIdx, history.length - 1);
+      r.faced[b] += 1;
+      r.called[b] += 1;
+    }
+  }
 }
 
 // ---------- round and turn plumbing ----------
@@ -603,6 +747,7 @@ function resolveChallenge(state, ctx, callerIdx, kind) {
     event(state, 'call', { seat: callerIdx, target: bid.seat });
   }
   const snapshot = state.seats.map((s) => (Array.isArray(s.dice) ? s.dice.slice() : []));
+  learnFromReveal(state, snapshot, callerIdx, kind);
   state.reveal = {
     kind,
     caller: callerIdx,
@@ -793,6 +938,7 @@ export function setup(ctx, players, options) {
     outOrder: [],
     winner: null,
     events: [],
+    reads: freshReads(seats.length),
   };
   startNextRound(state, c, Math.floor(randomFloat(c) * seats.length));
   return state;
@@ -820,6 +966,7 @@ function applyNewTable(state, ctx, action) {
   state.reveal = null;
   state.ready = [];
   state.outOrder = [];
+  state.reads = freshReads(seats.length);
   state.winner = null;
   state.turn = 0;
   state.turnEndsAt = 0;

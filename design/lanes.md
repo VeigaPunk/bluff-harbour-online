@@ -88,6 +88,7 @@ export const config = {
   outOrder: [],                 // seat indexes in elimination order
   winner: null | seat index,
   events: [],                   // last 40, see below
+  reads: [{ bids, lean, faced: number[5], called: number[5] }], // one per seat: counts and sums learned at call/exact reveals, never dice; empty at every new table
 }
 ```
 `setup(ctx, players, options)`: human seats for each id in `players` (names 'You' for a single human, else 'Player 1'...), then bots from `botRoster` until `defaultSeats` (never above 6, never below 2 seats total), then starts round 1 in `bidding`. `options` is optional and is what a lobby host passes: `{ bots, onesWild, exactCall, names: { [playerId]: displayName } }` — `bots` replaces the fill-to-`defaultSeats` count (still clamped to 2..6 seats), the two rule flags default to ones wild on and exact call off, and a name is trimmed to 16 characters. The Studio runtime calls it with two arguments.
@@ -107,9 +108,11 @@ Anything else returns `false`.
 
 ## Advisor (the `auto` move and the bots' probability core)
 - Inputs: the acting seat's own dice, seat counts, the standing bid, `history`, rules. **Never another seat's dice.** The view-leak test proves this indirectly: the advice in a view must not change when other seats' dice change.
-- `P(bid true)` = binomial tail over unknown dice (`totalDice − own count`), success chance 1/6, or 1/3 for faces 2–6 when ones are wild (a bid on ones stays 1/6), needing `qty − ownMatches` more. May add mild inference from other seats' bids on a face this round.
-- Advisor (v2, after the tuning lane): call scores `1 − P(true)`; each legal raise scores `1.8·P(raise true) − 0.7·P(next seat calls it)`, where the next seat's call chance is estimated from public information only (its dice count and shown temperament threshold, a binomial over its unknown dice, the raise's own +1 support); exact only when `2·P(exact) − 1 > 0.1` and it beats both. Raise candidates are the whole legal set, ones included; a seat with no legal raise calls. Opening: bid the face you hold most of (among 2–6 under wild ones) at the quantity with `P(true) ≥ 0.6`, minimum 1; open on ones instead when the ones bid at 60 % ranks higher. Measured vs the default roster (ones wild, 600 games per seat count): 76.5 / 51.5 / 43.2 / 41.3 / 31.7 % at 2–6 seats.
-- Bots: same core with their temperament: call when `P(true) < callBelow`; exact as above with `exactAbove`; otherwise raise, and with probability `bluff` choose a plausible raise on a face from 2–6 they hold few of. Each bot decision uses `ctx.random()`.
+- Hand model (v3, shared by the advisor and the bots): for every other seat, how likely each possible hand is given the faces that seat bid this round; how closely a seat's bids follow its dice is learned from earlier call/exact reveals and kept in `state.reads`. `reads` changes only at those reveals and is rebuilt empty by `setup` and `newTable`.
+- Scoring: every legal move is scored — call, exact and every legal raise, ones included. A raise is scored by the chance the next seat calls it, from that seat's call habits (its public temperament first, then what reveals showed); heads-up, one step of lookahead, because the next raise comes straight back. A move's score is the chance it costs this seat a die minus a credit for a die it costs a rival. A seat with no legal raise calls.
+- Advisor: plays the best-scoring move; deterministic.
+- Bots: shift the same scores by temperament (`callBias`, `risk`, `lie`, `ones`, `push`, `noise` in `config.temperaments`; `callBelow`, `bluff`, `exactAbove` remain as each bot's public reputation) and pick among the good moves with `ctx.random()`, so no bot is a fixed pattern.
+- Measured by the bots lane (ones wild, 2000 games per cell, seed 1): the previous advisor frozen as a policy wins 24.7 / 7.9 / 4.3 / 1.6 / 0.6 % against the new bots at 2–6 seats (72.6 / 51.5 / 44.3 / 41.1 / 30.1 % against the old ones); the live advisor wins 46.1 / 33.3 / 24.0 / 21.6 / 16.4 % (fair share 50 / 33.3 / 25 / 20 / 16.7).
 
 ## `viewFor(state, playerId)` output (the client's only input)
 ```js

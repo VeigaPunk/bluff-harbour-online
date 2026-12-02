@@ -112,6 +112,12 @@ const stats = {
     isRaiseCases: 0,
     scenarioChecks: 0,
   },
+  bots: {
+    decisionChecks: 0,
+    decisionsByKind: { bid: 0, call: 0, exact: 0 },
+    readsChecks: 0,
+    setupOptionChecks: 0,
+  },
 };
 
 const failureDetails = [];
@@ -1102,6 +1108,138 @@ function maybeSampleHidden(g, state) {
 }
 
 // ---------------------------------------------------------------------------
+// Bots: legal decisions from own dice only, and the public reveal memory
+// ---------------------------------------------------------------------------
+
+const BOT_DECISIONS_PER_GAME = 8;
+const READ_KEYS = ['bids', 'called', 'faced', 'lean'];
+const READ_BINS = 5;
+
+function lastEventId(state) {
+  const events = Array.isArray(state.events) ? state.events : [];
+  return events.length ? events[events.length - 1].id : 0;
+}
+
+function decisionOf(state, seat, since) {
+  for (const e of state.events || []) {
+    if (e.id <= since || e.seat !== seat) continue;
+    if (e.kind === 'bid') return { kind: 'bid', qty: e.qty, face: e.face };
+    if (e.kind === 'call' || e.kind === 'exact') return { kind: e.kind };
+  }
+  return null;
+}
+
+// A generated seat (bot, or a disconnected human played by the advisor) about
+// to act: run its tick on two clones with the same ctx randomness, one with
+// every other seat's dice re-rolled. It must act (an illegal choice would be
+// dropped and stall the table), its bid must be a legal raise, and it must make
+// the same decision on both clones: it may read only its own dice.
+function maybeCheckBotDecision(g, state) {
+  if (state.phase !== 'bidding' || g.botDecisionChecks >= BOT_DECISIONS_PER_GAME) return;
+  const idx = state.turn;
+  const seat = state.seats[idx];
+  if (!seat || seat.count <= 0 || !(seat.kind === 'bot' || seat.connected === false)) return;
+  const nextTick = (Number.isFinite(state.tick) ? state.tick : 0) + 1;
+  if (!Number.isFinite(state.botActAt) || state.botActAt <= 0 || nextTick < state.botActAt) return;
+  g.botDecisionChecks += 1;
+  stats.bots.decisionChecks += 1;
+  const seed = ((g.seed ^ Math.imul(nextTick, 0x9e3779b1)) >>> 0) || 1;
+  const run = (clone) => {
+    const ctx = makeCtx(seed);
+    ctx.tick = nextTick;
+    ctx.now = nextTick * TICK_MS;
+    const since = lastEventId(clone);
+    const after = timed(g, 'applyAction', () => logic.applyAction(clone, null, { type: 'tick' }, ctx));
+    return decisionOf(after, idx, since);
+  };
+  const plain = JSON.parse(JSON.stringify(state));
+  const mixed = JSON.parse(JSON.stringify(state));
+  for (let j = 0; j < mixed.seats.length; j += 1) {
+    if (j === idx) continue;
+    const length = Array.isArray(mixed.seats[j].dice) ? mixed.seats[j].dice.length : 0;
+    mixed.seats[j].dice = Array.from({ length }, () => 1 + Math.floor(g.hiddenRng() * 6));
+  }
+  let a;
+  let b;
+  try {
+    a = run(plain);
+    b = run(mixed);
+  } catch {
+    return;
+  }
+  const who = `${seat.kind} seat ${idx} (${seat.temper || 'advisor'}) round ${state.round}`;
+  if (!a) {
+    fail(g, 'botNoDecision', `${who} reached its act tick but no bid/call/exact was applied`);
+    return;
+  }
+  stats.bots.decisionsByKind[a.kind] += 1;
+  if (a.kind === 'bid' && !oracleLegalBid(state, a.qty, a.face)) {
+    fail(g, 'botIllegalBid', `${who} bid ${a.qty}x${a.face} over ${JSON.stringify(state.bid)}`);
+  }
+  if (a.kind === 'exact' && !rulesOf(state).exactCall) {
+    fail(g, 'botIllegalExact', `${who} called exact with the exact rule off`);
+  }
+  if (JSON.stringify(a) !== JSON.stringify(b)) {
+    fail(g, 'botDiceLeak', `${who} chose ${JSON.stringify(a)} but ${JSON.stringify(b)} once other seats' dice changed`);
+  }
+}
+
+// Every reads update adds to `bids` or `faced`, so this sum moves whenever the
+// reads do; the full shape check then runs only on those transitions.
+function readsSig(state) {
+  if (!Array.isArray(state.reads)) return 'missing';
+  let sum = 0;
+  for (const r of state.reads) {
+    if (!r || !Array.isArray(r.faced) || !Array.isArray(r.called)) return 'malformed';
+    sum += r.bids * 7 + r.lean;
+    for (let b = 0; b < r.faced.length; b += 1) sum += (r.faced[b] * 13 + r.called[b] * 17) * (b + 1);
+  }
+  return `${state.reads.length}:${sum}`;
+}
+
+// `state.reads` (one per seat) holds only counters learned from call/exact
+// reveals: { bids, lean, faced[5], called[5] }. No dice values, finite JSON.
+function checkReads(g, state, where, fresh) {
+  stats.bots.readsChecks += 1;
+  const reads = state.reads;
+  if (!Array.isArray(reads) || reads.length !== state.seats.length) {
+    fail(g, 'readsShape', `${where}: state.reads must be an array with one entry per seat`);
+    return;
+  }
+  for (let i = 0; i < reads.length; i += 1) {
+    const r = reads[i];
+    const keys = r && typeof r === 'object' ? Object.keys(r).sort() : [];
+    const bins = (a) => Array.isArray(a) && a.length === READ_BINS && a.every((v) => Number.isInteger(v) && v >= 0);
+    if (
+      JSON.stringify(keys) !== JSON.stringify(READ_KEYS) ||
+      !Number.isInteger(r.bids) || r.bids < 0 ||
+      !Number.isFinite(r.lean) ||
+      !bins(r.faced) || !bins(r.called) ||
+      r.called.some((v, b) => v > r.faced[b])
+    ) {
+      fail(g, 'readsShape', `${where}: reads[${i}]=${JSON.stringify(r)}`);
+      continue;
+    }
+    if (fresh && (r.bids !== 0 || r.lean !== 0 || r.faced.some((v) => v) || r.called.some((v) => v))) {
+      fail(g, 'readsNotFresh', `${where}: a new table must start with empty reads, seat ${i} has ${JSON.stringify(r)}`);
+    }
+  }
+}
+
+// Reads may only move when a call/exact reveal lifts the cups (or inside the
+// instant bot play-out that ends a game).
+function checkReadsTransition(g, state, via, newReveal) {
+  const sig = readsSig(state);
+  if (sig === g.readsSig) return;
+  checkReads(g, state, via, false);
+  if (state.phase !== 'over') {
+    const lifted = newReveal && state.reveal && state.reveal.kind !== 'timeout';
+    if (!lifted) fail(g, 'readsWithoutReveal', `${via}: state.reads changed without a call/exact reveal`);
+  }
+  g.readsSig = sig;
+}
+
+// ---------------------------------------------------------------------------
 // Transitions
 // ---------------------------------------------------------------------------
 
@@ -1143,6 +1281,7 @@ function afterTransition(g, pre, state, via) {
     noteLastHumanReveal(g, state, state.reveal, pre, via);
   }
   checkRound(g, state, via);
+  checkReadsTransition(g, state, via, newReveal);
   detectSwallowedLastHuman(g, pre, state, priorEventId, via);
   probeEliminatedSeats(g, state);
 }
@@ -1171,6 +1310,9 @@ function initTrackers(g, state) {
   checkBidTransition(g, state, 'start');
   g.round = { round: state.round, counts: countsOf(state), losses: new Set() };
   checkRoundStart(g, state, 'start');
+  checkReads(g, state, 'start', true);
+  g.readsSig = readsSig(state);
+  g.botDecisionChecks = 0;
   probeEliminatedSeats(g, state);
 }
 
@@ -1393,6 +1535,7 @@ function playGame(g) {
     stats.totalTicks += 1;
     stats.maxTicksPerGame = Math.max(stats.maxTicksPerGame, ticks);
 
+    maybeCheckBotDecision(g, g.state);
     const preTick = snapshot(g.state);
     // The runtime advances the clock before each tick: ctx.tick is the new
     // tick number and applyAction copies it onto state.tick.
@@ -1916,6 +2059,120 @@ function runSetupIdCollisionCheck() {
 }
 
 // ---------------------------------------------------------------------------
+// Lobby setup options: setup(ctx, players, { bots, onesWild, exactCall, names })
+// ---------------------------------------------------------------------------
+
+const SETUP_OPTION_CASES = [
+  {
+    players: ['a', 'b'],
+    options: { bots: 2, onesWild: false, exactCall: true, names: { a: '  Captain Longname of the Harbour  ', b: '<i>Wren & Co</i>', ghost: 'Nobody' } },
+    seats: 4, rules: { onesWild: false, exactCall: true }, names: ['Captain Longname', '<i>Wren & Co</i>'],
+  },
+  { players: ['solo'], options: { bots: 0 }, seats: 2, rules: { onesWild: true, exactCall: false }, names: ['You'] },
+  { players: ['a', 'b', 'c'], options: { bots: 9, exactCall: true }, seats: 6, rules: { onesWild: true, exactCall: true }, names: ['Player 1', 'Player 2', 'Player 3'] },
+  { players: ['solo'], options: undefined, seats: 4, rules: { onesWild: true, exactCall: false }, names: ['You'] },
+  { players: ['a', 'b'], options: { names: { a: '   ', b: 7 } }, seats: 4, rules: { onesWild: true, exactCall: false }, names: ['Player 1', 'Player 2'] },
+];
+
+function runSetupOptionsCheck() {
+  for (const c of SETUP_OPTION_CASES) {
+    const seed = nextSeed();
+    const g = { seed, ctx: makeCtx(seed), humanIds: c.players, policies: {}, seatCount: c.seats, state: null };
+    let state;
+    try {
+      state = timed(g, 'setup', () => logic.setup(g.ctx, c.players, c.options));
+    } catch {
+      continue;
+    }
+    stats.bots.setupOptionChecks += 1;
+    const where = `setup(${JSON.stringify(c.players)}, ${JSON.stringify(c.options)})`;
+    const humans = state.seats.filter((s) => s.kind === 'human');
+    if (state.seats.length !== c.seats || humans.length !== c.players.length) {
+      fail(g, 'setupOptionsSeats', `${where}: ${state.seats.length} seats / ${humans.length} humans, expected ${c.seats} / ${c.players.length}`);
+    }
+    if (rulesKey(rulesOf(state)) !== rulesKey(c.rules) || typeof state.rules.onesWild !== 'boolean' || typeof state.rules.exactCall !== 'boolean') {
+      fail(g, 'setupOptionsRules', `${where}: rules ${JSON.stringify(state.rules)}, expected ${JSON.stringify(c.rules)}`);
+    }
+    c.players.forEach((id, i) => {
+      const view = logic.viewFor(state, id, g.ctx);
+      if (!humans[i] || humans[i].id !== id || humans[i].name !== c.names[i] || view.seats[view.you].name !== c.names[i]) {
+        fail(g, 'setupOptionsNames', `${where}: seat for ${id} is named ${JSON.stringify(humans[i] && humans[i].name)}, expected ${JSON.stringify(c.names[i])}`);
+      }
+    });
+    checkReads(g, state, where, true);
+    if (JSON.stringify(JSON.parse(JSON.stringify(state))) !== JSON.stringify(state)) {
+      fail(g, 'setupOptionsJson', `${where}: state does not survive a JSON round trip`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Optional strength report: node design/tests/harness.mjs --strength [games]
+// Slow and statistical, so never part of the default run. Plays the advisor
+// (`auto`) and two exploit policies on the human seat against the bot roster
+// (ones wild, exact call off) and prints win rates against the fair share,
+// plus each temperament's win share in the advisor's games.
+// ---------------------------------------------------------------------------
+
+function runStrength(games) {
+  const rankKey = (b, wild) => (wild && b.face === 1 ? 2 * b.qty * 8 + 7 : b.qty * 8 + b.face);
+  const policies = {
+    advisor: () => ({ type: 'auto' }),
+    'always-call': (state) => (state.bid ? { type: 'call' } : { type: 'auto' }),
+    'min-raise': (state) => {
+      const wild = state.rules.onesWild;
+      let best = null;
+      for (let qty = 1; qty <= totalDice(state); qty += 1) {
+        for (let face = 1; face <= 6; face += 1) {
+          const bid = { qty, face };
+          if (isStrictRaise(bid, state.bid, wild) && (!best || rankKey(bid, wild) < rankKey(best, wild))) best = bid;
+        }
+      }
+      return best ? { type: 'bid', ...best } : { type: 'call' };
+    },
+  };
+  const tempers = new Map();
+  console.log(`strength: ${games} games per cell, ones wild, exact call off; win % (fair share)`);
+  for (const [name, policy] of Object.entries(policies)) {
+    const cells = [];
+    for (let seats = 2; seats <= 6; seats += 1) {
+      let wins = 0;
+      for (let i = 0; i < games; i += 1) {
+        const ctx = makeCtx((seats * 7919 + i * 104729 + 1) >>> 0);
+        const state = logic.setup(ctx, ['h1'], { bots: seats - 1 });
+        while (state.phase !== 'over') {
+          if (state.phase === 'reveal') {
+            ctx.tick = state.tick;
+            logic.applyAction(state, 'h1', { type: 'continue' }, ctx);
+          } else if (state.seats[state.turn].kind === 'human') {
+            ctx.tick = state.tick;
+            logic.applyAction(state, 'h1', policy(state), ctx);
+          } else {
+            ctx.tick = Math.max(state.tick + 1, state.botActAt || 0);
+            logic.applyAction(state, null, { type: 'tick' }, ctx);
+          }
+        }
+        if (state.seats[state.winner].kind === 'human') wins += 1;
+        if (name !== 'advisor') continue;
+        for (const seat of state.seats) {
+          if (seat.kind !== 'bot') continue;
+          const t = tempers.get(seat.temper) || { wins: 0, games: 0, fair: 0 };
+          t.games += 1;
+          t.fair += 1 / seats;
+          if (state.seats[state.winner] === seat) t.wins += 1;
+          tempers.set(seat.temper, t);
+        }
+      }
+      cells.push(`${seats}: ${((100 * wins) / games).toFixed(1)} (${(100 / seats).toFixed(1)})`);
+    }
+    console.log(`  ${name.padEnd(12)} ${cells.join('  ')}`);
+  }
+  for (const [temper, t] of tempers) {
+    console.log(`  ${temper.padEnd(9)} won ${t.wins} of ${t.games} seats (${((100 * t.wins) / t.games).toFixed(1)} %, fair ${((100 * t.fair) / t.games).toFixed(1)} %)`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Extra stress (fresh seed, multi-human continuation already covers newTable)
 // ---------------------------------------------------------------------------
 
@@ -1924,6 +2181,7 @@ function runSchedules() {
   runIsRaiseTable();
   runOnesScenario(true);
   runOnesScenario(false);
+  runSetupOptionsCheck();
 
   // Solo tables: 1,050 games per seat count (5,250 total) covering every
   // house-rule combination and every policy evenly.
@@ -1987,6 +2245,8 @@ function report() {
   if (stats.ones.legalityProbes < 1) coverage.push('bid legality cross-checks did not run');
   if (stats.ones.isRaiseCases < IS_RAISE_TABLE.length) coverage.push('isRaise table did not run');
   if (stats.ones.scenarioChecks < 10) coverage.push('scripted ones scenarios did not run');
+  if (stats.bots.decisionChecks < MIN_GAMES) coverage.push(`bot decision checks: ${stats.bots.decisionChecks} < ${MIN_GAMES}`);
+  if (stats.bots.setupOptionChecks < SETUP_OPTION_CASES.length) coverage.push('setup options check did not run');
 
   const maxOverall = Math.max(
     stats.maxMs.setup,
@@ -2034,6 +2294,11 @@ function report() {
   );
   console.log(`ticks: ${stats.totalTicks} total, max ${stats.maxTicksPerGame} per game`);
   console.log(
+    `bots: decision checks ${stats.bots.decisionChecks} (bid ${stats.bots.decisionsByKind.bid}, call ${stats.bots.decisionsByKind.call}, ` +
+    `exact ${stats.bots.decisionsByKind.exact}; legal, same with others' dice re-rolled), reads checks ${stats.bots.readsChecks}, ` +
+    `setup option cases ${stats.bots.setupOptionChecks}`,
+  );
+  console.log(
     `max call time: setup ${fmtMs(stats.maxMs.setup)}, validateAction ${fmtMs(stats.maxMs.validateAction)}, ` +
     `applyAction ${fmtMs(stats.maxMs.applyAction)}, viewFor ${fmtMs(stats.maxMs.viewFor)}; ` +
     `overall ${fmtMs(maxOverall)} (limit ${LIMIT_MS} ms)`,
@@ -2061,6 +2326,13 @@ function report() {
   console.log('');
   console.log(ok ? 'PASS — all invariants held across the full sweep.' : 'FAIL — see failures above.');
   process.exit(ok ? 0 : 1);
+}
+
+const strengthFlag = process.argv.indexOf('--strength');
+if (strengthFlag >= 0) {
+  const games = Number.parseInt(process.argv[strengthFlag + 1], 10);
+  runStrength(Number.isInteger(games) && games > 0 ? games : 400);
+  process.exit(0);
 }
 
 try {
