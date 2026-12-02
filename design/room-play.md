@@ -1,0 +1,30 @@
+# Room play for real people
+
+**Answer: built as a lobby that needs no server.** The lobby creator's browser is the host and runs the rules; guests join by link and exchange messages with the host over WebRTC. It works on any static host and is published at https://veigapunk.github.io/bluff-harbour-online/. It does not work inside the OpenGame Studio play page, and it does not use the Studio's room feature.
+
+## Why not the Studio's rooms
+
+The Studio has no sanctioned way to turn an owned single-player game into a room game (create and `update_meta` force `multiplayer: false`, and the write tools refuse multiplayer games), and its room sockets accept loopback connections only, so friends on other devices could not join even then. The Studio play page is also a sandboxed frame whose content policy blocks outside connections. The lobby entry is therefore hidden there and solo play is unchanged.
+
+## Design
+
+- **Host-authoritative.** The host owns the full `logic.js` state, derives the 10 Hz `tick` from elapsed time (a worker timer plus catch-up, so a background tab keeps the table's pace), applies every action and sends each guest only `viewFor(state, thatGuestsId)`. A guest runs no rules; it renders the views it receives and sends actions.
+- **Transport.** WebRTC data channels through PeerJS 1.5.5 (vendored in `vendor/peerjs/`, loaded only when a lobby is created or joined) and its public signalling server. The host's peer id is `bluff-harbour-v1-<room code>`; the invite link is the page URL plus `?room=<code>`.
+- **Seats.** Up to six people; the host chooses how many computer players fill the rest. People connected at the moment of dealing get seats. Joining during play gives the spectator view until the next deal.
+- **Disconnects.** A guest who drops is marked away and played by the advisor (`membership connected:false`); the same browser gets its seat back with the reconnect secret the host issued. When the host leaves, the table closes for everyone. There is no host migration.
+
+## Protocol (`src/room.js`, every message carries `v: 1`)
+
+| Direction | Messages |
+| --- | --- |
+| Guest → host | `hello {name, resume?}`, `name {name}`, `act {a}`, `ping`, `bye` |
+| Host → guest | `welcome {id, secret, deal}`, `lobby {mode, deal, settings, max, players[]}`, `view {deal, view}`, `nack {reason}`, `refuse {reason}`, `closed`, `ping` |
+
+Trust boundary: the host treats guest input as hostile. Messages over 2048 characters are dropped; a token bucket (20, refilling 10 per second) limits rate and a flooding connection is closed; `hello` must come first; only `bid`, `call`, `exact`, `auto` and `continue` are accepted as actions, rebuilt field by field and passed through `validateAction` under the id the host bound to that connection, so a guest cannot name or spoof a player id. Guests rebuild every view field by field as well. Names are free text of at most 16 characters and reach the page only as text nodes.
+
+## Limits
+
+- The host must stay online, and the host's browser holds every seat's dice: the lobby creator is trusted like a dealer.
+- Lobbies depend on the public PeerJS signalling server and on PeerJS's default STUN/TURN servers. The game has no relay of its own, so some networks cannot connect; those players get a clear message.
+- A silent disconnect is noticed after up to 10 seconds.
+- Room tables do not count toward the personal record.
