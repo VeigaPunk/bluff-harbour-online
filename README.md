@@ -2,7 +2,7 @@
 
 Liar's dice at a dockside tavern table. Play alone against computer players, or open a lobby and send the link to friends.
 
-**Play:** https://veigapunk.github.io/bluff-harbour-online/
+**[Play in the browser](https://veigapunk.github.io/bluff-harbour-online/)** · **[Download the Android app (APK)](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)** · [Latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest)
 
 ## Playing with friends
 
@@ -39,11 +39,11 @@ node design/tests/room.mjs      # lobby protocol: host and guests over in-memory
 
 ## Android app
 
-**Download:** https://veigapunk.github.io/bluff-harbour-online/app/ (the APK itself is the latest release on https://github.com/VeigaPunk/bluff-harbour-online/releases). It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the download page walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
+**[Download bluff-harbour.apk](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)**: one tap on the phone downloads the app from the [latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest); open the file to install it. Nothing has to be built and no computer is needed. It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the [download page](https://veigapunk.github.io/bluff-harbour-online/app/) walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
 
 The app is the same game full-screen in landscape. Invite links created in the app point at the website, so anyone can open them. If you have the app and open an invite link in your phone's browser, the join screen offers **Open in the Android app**.
 
-`android/` is the small native wrapper. `tools/build-apk.sh` builds the signed release APK; it needs JDK 17 or newer, the Android SDK (platform 36 and build-tools) and a signing key described at the top of that script. Only files tracked by git are packed into the APK. `tools/release-apk.sh` publishes the built APK as the latest release of the public repository (`--dry-run` shows what it would do).
+Building it yourself is only for people changing the app. `android/` is the small native wrapper. `tools/build-apk.sh` builds the signed release APK; it needs JDK 17 or newer, the Android SDK (platform 36 and build-tools) and a signing key described at the top of that script. Only files tracked by git are packed into the APK. `tools/release-apk.sh` publishes the built APK as the latest release of the public repository (`--dry-run` shows what it would do).
 
 ## How the lobby works
 
