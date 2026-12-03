@@ -1,0 +1,101 @@
+/* Bluff Harbour for Android: a scrolling document in the game's tavern look.
+   Reading face JetBrains Mono NL; the serif display face only for the wordmark, headings and tagline. */
+@font-face { font-family: 'Harbour Mono'; font-style: normal; font-weight: 400; font-display: swap;
+  src: local('JetBrainsMonoNL NFM Regular'), local('JetBrainsMonoNLNFM-Regular'), url('../assets-src/fonts/jetbrains-mono-nl-regular.woff2') format('woff2'); }
+@font-face { font-family: 'Harbour Mono'; font-style: normal; font-weight: 700; font-display: swap;
+  src: local('JetBrainsMonoNL NFM Bold'), local('JetBrainsMonoNLNFM-Bold'), url('../assets-src/fonts/jetbrains-mono-nl-bold.woff2') format('woff2'); }
+@font-face { font-family: 'Harbour Mono'; font-style: italic; font-weight: 400; font-display: swap;
+  src: local('JetBrainsMonoNL NFM Italic'), local('JetBrainsMonoNLNFM-Italic'), url('../assets-src/fonts/jetbrains-mono-nl-italic.woff2') format('woff2'); }
+
+:root {
+  --ink: #1a1210; --oak: #2a1a12; --oak2: #3a2418; --oak3: #4a2f1e; --brass: #c79a4a; --brass-hi: #ffcf5a;
+  --parch: #f1e3c4; --dim: #b49c78; --red: #e0503a; --teal: #6fd6c4; --ivory: #f4ecd8;
+  --display: Georgia, 'Times New Roman', serif; --body: 'Harbour Mono', ui-monospace, monospace;
+  --r-sm: 6px; --r: 8px; --r-lg: 12px;
+  --drop: 0 3px 0 var(--ink);
+  --lift: 0 4px 0 var(--ink), 0 8px 16px rgba(0,0,0,.35);
+  --panel: rgba(30,19,12,.9);
+  --panel-edge: inset 0 0 0 2px var(--brass), inset 0 3px 0 2px rgba(255,220,150,.10);
+  --panel-drop: 0 4px 0 rgba(0,0,0,.55), 0 10px 22px rgba(0,0,0,.35);
+  --bevel: inset 0 2px 0 rgba(255,255,255,.14), inset 0 -3px 0 rgba(0,0,0,.18);
+  --ease-out: cubic-bezier(.2,.8,.3,1);
+}
+* { box-sizing: border-box; }
+html { background: #0b0807; }
+body { margin: 0; min-height: 100%; color: var(--parch); font: 400 14.5px/1.55 var(--body); overflow-wrap: break-word;
+  background: radial-gradient(1100px 640px at 50% -120px, rgba(150,96,38,.26), rgba(11,8,7,0) 70%) no-repeat, #0b0807;
+  -webkit-text-size-adjust: 100%; }
+
+.page { width: 100%; max-width: 640px; margin: 0 auto; padding: clamp(14px, 4vw, 32px) clamp(14px, 4vw, 24px) calc(clamp(24px, 5vw, 48px) + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: clamp(14px, 3vw, 22px); }
+
+/* ---------- masthead ---------- */
+.masthead { text-align: center; padding: clamp(4px, 2vw, 18px) 0 0; }
+h1 { margin: 0; font: bold clamp(24px, 8.5vw, 52px)/1.05 var(--display); letter-spacing: .06em; color: var(--parch);
+  text-transform: uppercase; text-shadow: 3px 3px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink), 0 0 28px rgba(255,190,90,.3); }
+h1 span { color: var(--brass-hi); }
+.tagline { margin: .4em 0 0; font: italic clamp(17px, 4.5vw, 22px)/1.3 var(--display); color: var(--dim); letter-spacing: .02em; }
+
+/* ---------- panels ---------- */
+.panel { border: 3px solid var(--ink); border-radius: var(--r-lg); background: var(--panel);
+  box-shadow: var(--panel-edge), var(--panel-drop); padding: clamp(16px, 4vw, 24px); }
+.panel > :last-child { margin-bottom: 0; }
+h2 { margin: 0 0 10px; font: bold clamp(21px, 4.6vw, 30px)/1.2 var(--display); letter-spacing: .04em; color: var(--brass-hi);
+  text-shadow: 2px 2px 0 var(--ink), 0 0 18px rgba(255,190,90,.2); }
+p { margin: 0 0 .85em; }
+.small { font-size: 12.5px; line-height: 1.5; color: var(--dim); }
+ol { margin: 0 0 1em; padding-left: 1.5em; }
+li { margin: 0 0 .8em; padding-left: 2px; }
+li::marker { color: var(--brass); font-weight: bold; }
+code { font-family: var(--body); }
+.cmd { display: inline-block; max-width: 100%; padding: 2px 6px; border-radius: var(--r-sm); background: rgba(8,5,4,.6);
+  box-shadow: inset 0 0 0 1px rgba(199,154,74,.22); color: var(--brass-hi); font-size: .92em; overflow-wrap: anywhere; }
+
+/* ---------- links and buttons ---------- */
+a { color: var(--brass-hi); text-decoration-color: rgba(199,154,74,.55); text-underline-offset: 3px; }
+a:focus-visible, .btn:focus-visible { outline: 3px solid var(--brass-hi); outline-offset: 2px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; min-height: 44px;
+  padding: 8px 16px; border: 3px solid var(--ink); border-radius: var(--r); background: var(--oak2); color: var(--parch);
+  font: bold 14px/1.25 var(--body); text-align: center; text-decoration: none; text-shadow: 0 1px 0 rgba(0,0,0,.45);
+  box-shadow: var(--drop), var(--bevel); cursor: pointer; touch-action: manipulation; white-space: normal;
+  transition: transform .08s var(--ease-out), box-shadow .08s var(--ease-out), filter .12s, background-color .12s; }
+@media (hover: hover) { .btn:hover { filter: brightness(1.12); transform: translateY(-1px); box-shadow: var(--lift), var(--bevel); } }
+.btn:active { transform: translateY(2px); filter: brightness(.96); box-shadow: 0 1px 0 var(--ink), inset 0 2px 0 rgba(0,0,0,.2); transition-duration: .03s; }
+.btn.brass { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); color: var(--ink); text-shadow: 0 1px 0 rgba(255,240,200,.45); }
+.btn.big { min-height: 48px; padding: 10px 24px; border-radius: var(--r-lg); font-size: clamp(15px, 4vw, 18px);
+  letter-spacing: 1.5px; text-transform: uppercase; }
+.download-row { margin: 16px 0 10px; }
+
+/* An invite takes over the top: the download is still there, but steps back. */
+#open-app { margin: 4px 0 10px; }
+#open-note { margin: 12px 0; padding: 10px 12px; border: 2px solid rgba(224,80,58,.55); border-radius: var(--r);
+  background: rgba(80,25,18,.35); color: #ffd9cf; font-size: 13px; line-height: 1.5; }
+#play-web { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; }
+body.invite #download { background: rgba(42,26,18,.88); border-color: #5b3d24; color: var(--parch);
+  box-shadow: 0 3px 0 #120b07, inset 0 1px 0 rgba(255,220,150,.08); text-shadow: 0 1px 0 rgba(0,0,0,.45); }
+@media (hover: hover) { body.invite #download:hover { border-color: var(--brass); box-shadow: 0 4px 0 #120b07, 0 8px 16px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,220,150,.12); } }
+
+/* ---------- invite ---------- */
+.room { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3em .7em; margin: 0 0 14px; color: var(--dim);
+  text-transform: uppercase; letter-spacing: .12em; font-size: 12px; }
+#invite-code { color: var(--brass-hi); font: bold clamp(26px, 8vw, 38px)/1.1 var(--body); letter-spacing: .16em;
+  text-shadow: 2px 2px 0 var(--ink); overflow-wrap: anywhere; }
+
+/* ---------- certificate ---------- */
+/* Two lines of 32 hex digits where there is room: easier to compare than a ragged wrap. */
+#cert { display: block; width: fit-content; max-width: 100%; margin: 10px 0 14px; padding: 12px 14px; border-radius: var(--r); background: rgba(8,5,4,.65);
+  box-shadow: inset 0 0 0 2px rgba(199,154,74,.3), inset 0 2px 6px rgba(0,0,0,.5); color: var(--parch);
+  font: 400 clamp(12px, 3.6vw, 15px)/1.7 var(--body); overflow-wrap: anywhere; word-break: break-all;
+  user-select: all; -webkit-user-select: all; }
+#cert span { display: inline-block; }
+
+/* ---------- footer ---------- */
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-top: 2px; }
+.foot a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 10px; border-radius: var(--r);
+  color: var(--brass); text-decoration: none; font-weight: bold; }
+@media (hover: hover) { .foot a:hover { color: var(--brass-hi); text-decoration: underline; } }
+
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}

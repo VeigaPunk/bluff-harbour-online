@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash: dark oak behind the launcher icon, never the default white. -->
+    <style name="Theme.BluffHarbour" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/oak_ink</item>
+        <item name="android:colorBackground">@color/oak_ink</item>
+        <item name="android:colorPrimary">@color/oak_panel</item>
+        <item name="android:colorAccent">@color/brass</item>
+        <item name="android:statusBarColor">@color/oak_ink</item>
+        <item name="android:navigationBarColor">@color/oak_ink</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowSplashScreenBackground">@color/oak_ink</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/oak_panel</item>
+    </style>
+</resources>

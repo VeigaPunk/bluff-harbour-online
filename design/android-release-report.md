@@ -1,0 +1,105 @@
+# Android app 1.0.0: release audit
+
+Branch `tower/apk-release/android`. Everything below ran on the emulator `medium_phone` (Android 16, 2400×1080,
+Google APIs with Messages and Chrome) against the release-signed APK from `tools/build-apk.sh`, with the browser
+side served from this worktree by `python3 -m http.server 8411` (the public site is not yet updated). Lobbies used
+the real public PeerJS signalling server.
+
+## Build
+
+- `tools/build-apk.sh` → `android/app/build/outputs/apk/release/bluff-harbour-1.0.0.apk`, 1526702 bytes, SHA-256
+  `089d59698d16a7435f11efa8decf93b53cbf50bdc4f949c274ada6b904bee802`, certificate SHA-256
+  `5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff` (the 0.1.0 key). Rebuilding from the
+  committed tree gave the same SHA-256.
+- `aapt2 dump badging`: `versionCode='2' versionName='1.0.0'`, minSdk 26, targetSdk 36.
+- `assets/` = exactly the 26 git-tracked runtime files (`git ls-files index.html client.js logic.js style.css
+  music.css src vendor assets-src` compared with the APK listing: identical).
+- Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`. None
+  asks the player anything.
+- The APK must be rebuilt from the merged `main` before release: it bundles `index.html` and the other web files,
+  and `tools/release-apk.sh` refuses unless the public site holds exactly those files.
+
+## Checks
+
+- `node design/tests/android-lobby.mjs --apk …/bluff-harbour-1.0.0.apk --site http://127.0.0.1:8411/` → 10 passed,
+  0 failed, exit 0 (screenshots in `/tmp/bh-final-lobby`): (a) app creates a lobby, invite read back as
+  `https://veigapunk.github.io/bluff-harbour-online/?room=CODE`, Chromium joins through it, the app lists the guest,
+  the app starts a two-seat table, the browser bid 1×3 and the app bid 2×3 by touch (seen by the browser 305 ms
+  later); (c) Share opens Android's share sheet showing "Join my Bluff Harbour table: <invite> (room CODE)";
+  (b) Chromium hosts, the app joins by `bluffharbour://join?room=CODE` from a cold start and is listed, leaves, and
+  joins again by typing the code in lower case; no page errors in the browser.
+- `node design/tests/android-audit.mjs --site http://127.0.0.1:8411/` → 13 passed, 0 failed, exit 0 (screenshots in
+  `/tmp/bh-final-audit`). Per item below.
+- `node design/tests/room.mjs` → 126 passed, 0 failed. `node design/tests/harness.mjs` → PASS.
+- `tools/release-apk.sh --dry-run` → printed the plan (tag `v1.0.0`, title "Bluff Harbour 1.0.0", target `main`,
+  asset `bluff-harbour.apk`, latest, not a pre-release) and the notes, and refused as it should: the public `main`
+  is still the older site (13 paths differ, no `app/index.html`). Exit 1, "Dry run: nothing created."
+  `gh release list -R VeigaPunk/bluff-harbour-online` afterwards: empty; no tags on the public repo.
+
+## Audit, item by item
+
+| Item | What ran | Observed | Result |
+| --- | --- | --- | --- |
+| Solo table by touch | `audit: solo`: Play, Bid, then Liar! on the next turn, all by `adb input tap` | bid placed, call resolved, round 2 started | works |
+| Create lobby | `lobby: a1` | six-character code and invite shown | works |
+| Invite link, Copy | `audit: copy`: Copy, then paste (KEYCODE_PASTE) into the Join field | button reads "Copied!"; the pasted text is the invite link | works (the WebView's async clipboard write succeeds) |
+| Invite link, Share | `lobby: c` | Android share sheet with the invite text; Messages, Chrome, Drive, Quick Share offered | works |
+| Join by typed code | `lobby: b3` (code typed in lower case) | app listed in the browser host's lobby | works |
+| `bluffharbour://join` cold and warm | `lobby: b2`, `audit: deeplink` | cold and warm (from the title) open the join screen with the code; while hosting, a "Join table ABCDEF?" dialog with Stay/Join, Stay keeps the lobby | works |
+| Text entry with the soft keyboard | `audit: keyboard`, screenshots in both checks | **gap found and fixed**: the keyboard covered the name field (the window is edge to edge, so `adjustResize` did nothing). Now the page shrinks above the keyboard: name field at y 152–244, keyboard top at 394 | fixed |
+| Music and sound effects | `audit: audio` (dumpsys audio); a debug build inspected over CDP | after the first touch the app has a playing AAudio stream (as on the website, the game starts its sound on the first touch; the WebView allows playback without a gesture). Debug build: `chill-ol-fan.ogg` pauses with `document.hidden=true` on Home and plays again on return | works |
+| Settings persist across restarts | `audit: persist`; an earlier ad hoc run of the same steps also opened a lobby after the restart | sound off → app killed (`am force-stop`) → restarted: still off; in the ad hoc run the lobby name ("Droid") and computer-player count came back too | works |
+| Back button | `audit: back` | Back sends the app to the background; on return the same lobby is open (no reload) | works |
+| Rotation between the two landscapes | `audit: rotate` (`adb emu rotate` twice) | rotation 1 → 3 → 1, same lobby code, no reload | works |
+| Network loss message | `audit: netloss` (app as guest in a browser-hosted lobby, `svc wifi/data disable`) | after 13 s the app shows "The host left — The table is closed. Thanks for playing!" | message appears, but the wording blames the host; needs a web change (below) |
+| Screen dimming while hosting | `audit: screen` (screen timeout 15 s, hosting for 30 s) | `FLAG_KEEP_SCREEN_ON` already set; `dumpsys power`: Awake | works (no change needed) |
+| Clipboard Copy in the WebView | see Copy | | works |
+| Autoplay / gesture policy | see Music | | works |
+| WebRTC on mobile-data-like conditions | `audit: slownet`: emulator at EDGE bandwidth with GPRS latency | app joined a browser-hosted lobby by deep link and was listed 14 s after the link, the table started on the app | works; see "Not checked" |
+| Hosting while briefly in another app | `audit: background`, `audit: bgtable` | **gap found and fixed** (below): now a guest joins a host that has been in Messages for 30 s, and a backgrounded host keeps running its table (new rounds at 64 s and 96 s after Home) | fixed |
+
+### Gap fixed: a host in another app lost its table
+
+Before the fix (the 1.0.0 build before the service was added): the app hosted a lobby, the player shared the invite to Messages
+(or pressed Home), and 30 s later a browser opening the invite got "No table is open under this code". Cause, from
+`dumpsys netpolicy`: about 5 s after the app leaves the screen Android 16 blocks its network
+(`blocked=APP_BACKGROUND`) and destroys its TCP sockets (`InetDiagMessage: Destroyed live tcp sockets`), which kills
+the PeerJS signalling socket and the guests' links; the cached-app freezer follows. Timers were not the problem: the
+page's room clock runs in a Worker and kept time.
+
+Fix (`android/**` only, no bridge change): `RoomService`, a `specialUse` foreground service. `MainActivity` asks the
+page every 2 s through `window.__omGame.getRoom()` (the hook the deep-link dialog already uses) and keeps the service
+running while the page is in a lobby or at a table, host or guest; it stops when the room ends, when the app is
+closed, or when the task is swiped away (`stopWithTask`). While in a room the WebView renderer also stays important
+when not visible. With it the process stays at procState 4 (foreground service), unfrozen, with network: the
+`background` and `bgtable` items above pass. No notification permission is requested; on Android 13+ the service
+runs with its notification hidden unless the player allows notifications.
+
+### Smaller native fix: connectivity in the page
+
+Without `ACCESS_NETWORK_STATE` the WebView reports `navigator.onLine === true` even with the network off (checked on
+a debug build over CDP). With it, `navigator.onLine` turns false when Wi-Fi and data are off and true again after.
+This is what the web change below relies on.
+
+## Gaps left
+
+1. **Web change needed (not made: outside this lane).** When a guest's own network drops, the game says "The host
+   left — The table is closed" and clears the saved seat, so the player blames the host and cannot simply rejoin.
+   In `client.js`, `roomEnded(r)`: compute `const offline = navigator.onLine === false;` first; skip
+   `store.set('room', null)` when `offline`; and before the final `else` add
+   `else if (offline) showNotice('Connection lost', 'This device went offline, so it left the table. When you are back online, open the invite link again to take your seat back.');`.
+   The same wording problem exists in desktop browsers.
+2. On Android 13+ the "Hosting table CODE" notification is only visible if the player has allowed notifications
+   for the app; the service works either way.
+3. The https invite link still opens in the browser on Android 12+ unless the player enables "Open supported links"
+   (unchanged and expected; the release notes explain the code field).
+
+## Not checked
+
+- A real phone: touch feel, audio heard through a speaker (the emulator ran with `-no-audio`; only the audio streams
+  were observed), memory pressure, Android 8–14 (the keyboard handling has a separate Android 8–10 path that ran on
+  no device), OEM battery managers that kill foreground services.
+- Real mobile networks and symmetric NAT: the emulator shaped bandwidth and latency only. PeerJS 1.5.5's default
+  configuration includes its public TURN servers, which is what such networks would need; not exercised.
+- A full game to the final tally in the app (the record line); the record lives in the same storage as the sound
+  setting, which persisted.

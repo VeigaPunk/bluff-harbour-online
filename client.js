@@ -6,8 +6,8 @@ import { createRenderer } from './src/render.js';
 import { createAudio } from './src/audio.js';
 import { SeatPlates, dieFace, TEMPER_LABEL } from './src/ui.js';
 import { createMusicPlayer } from './src/music.js';
-import { createHost, createGuest, cleanName, cleanSettings, botsFor, MAX_HUMANS } from './src/room.js';
-import { lobbySupported, hostRoom, joinRoom, inviteLink, normalizeCode, failureText } from './src/net.js';
+import { createHost, createGuest, cleanName, cleanSettings, botsFor, parseRoomCode, MAX_HUMANS } from './src/room.js';
+import { lobbySupported, hostRoom, joinRoom, inviteLink, failureText } from './src/net.js';
 
 const SLUG = 'bluff-harbour', KEY = k => `arcade.${SLUG}.${k}`;
 const SELF = 'you';
@@ -38,16 +38,49 @@ const freshSeed = () => { try { return crypto.getRandomValues(new Uint32Array(1)
 const ctx = { tick: 0, now: 0, random: mulberry(freshSeed()) };
 
 // ---------- fit: crisp letterboxed stage ----------
-let pxScale = 1;
+// The stage fits inside the safe area (display cut-outs, rounded corners). While a text field has focus and an
+// on-screen keyboard shrinks the viewport (the layout viewport or only the visual one), the stage keeps its size and
+// slides so the field stays in view; it settles back when the keyboard closes.
+let pxScale = 1, steady = null;
+const frameEl = $('frame');
+const insetProbe = document.createElement('div');
+insetProbe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;'
+  + 'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+document.body.append(insetProbe);
+const typingField = () => { const a = document.activeElement; return a instanceof HTMLInputElement && a.type === 'text' && stage.contains(a) ? a : null; };
 function fit() {
-  const s = Math.min(innerWidth / 960, innerHeight / 540);
-  const x = Math.round((innerWidth - 960 * s) / 2), y = Math.round((innerHeight - 540 * s) / 2);
+  const pad = getComputedStyle(insetProbe), px = v => parseFloat(v) || 0;
+  const it = px(pad.paddingTop), ir = px(pad.paddingRight), ib = px(pad.paddingBottom), il = px(pad.paddingLeft);
+  const W = innerWidth, H = innerHeight, vv = window.visualViewport;
+  const visTop = vv ? vv.offsetTop : 0, visH = vv ? Math.min(H - visTop, vv.height) : H;
+  const field = typingField();
+  const keyboard = !!field && !!steady && W === steady.w && visH < steady.h * 0.85;
+  if (!keyboard) steady = { w: W, h: H };
+  const aw = W - il - ir, ah = steady.h - it - ib;
+  const s = Math.min(aw / 960, ah / 540);
+  const x = Math.round(il + (aw - 960 * s) / 2);
+  let y = Math.round(it + (ah - 540 * s) / 2);
+  if (keyboard) {
+    const fr = field.getBoundingClientRect(), sr = stage.getBoundingClientRect(), k = s / (sr.height / 540);
+    const top = (fr.top - sr.top) * k, bottom = (fr.bottom - sr.top) * k;
+    if (y + top < visTop + 8 || y + bottom > visTop + visH - 8) y = Math.round(visTop + visH / 2 - (top + bottom) / 2);
+  }
+  frameEl.scrollTop = 0; frameEl.scrollLeft = 0;
   stage.style.transform = `translate(${x}px,${y}px) scale(${s})`;
   Object.assign(canvas.style, { left: x + 'px', top: y + 'px', width: Math.round(960 * s) + 'px', height: Math.round(540 * s) + 'px' });
-  pxScale = Math.max(1, Math.min(3, s * (devicePixelRatio || 1)));
-  canvas.width = Math.round(960 * pxScale); canvas.height = Math.round(540 * pxScale);
+  const ps = Math.max(1, Math.min(3, s * (devicePixelRatio || 1)));
+  if (ps !== pxScale || canvas.width !== Math.round(960 * ps)) { pxScale = ps; canvas.width = Math.round(960 * ps); canvas.height = Math.round(540 * ps); }
 }
-addEventListener('resize', fit); fit();
+addEventListener('resize', fit);
+window.visualViewport?.addEventListener('resize', fit);
+window.visualViewport?.addEventListener('scroll', fit);
+document.addEventListener('focusin', () => requestAnimationFrame(fit));
+document.addEventListener('focusout', () => setTimeout(fit, 0));
+// Focusing a field can scroll the clipped frame to reveal it; fit() places the stage instead.
+frameEl.addEventListener('scroll', fit);
+fit();
+// A long press on a touch screen opens no menu (save image, select); text fields keep theirs.
+addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElement) && (e.pointerType === 'touch' || matchMedia('(pointer: coarse)').matches)) e.preventDefault(); });
 
 // ---------- modules ----------
 const renderer = createRenderer(g);
@@ -462,8 +495,10 @@ $('setup-back').addEventListener('click', () => { store.set('settings', settings
 // ---------- lobby: create, join, leave ----------
 const canLobby = lobbySupported();
 const roomParam = new URLSearchParams(location.search).get('room');
-const joinCode = roomParam === null ? null : normalizeCode(roomParam);
-let roomCode = null, roomNet = null, seenDeal = 0, clock = null, joinAttempt = 0;
+let joinCode = roomParam === null ? null : parseRoomCode(roomParam).code || null;
+let roomCode = null, roomNet = null, seenDeal = 0, clock = null, joinAttempt = 0, joinManual = false;
+// Links to the Android app's download page (app/ on the site): hidden inside the app and wherever the lobby entry is (Studio sandbox).
+const inApp = !!globalThis.BluffHarbourHost, onAndroid = /Android/i.test(navigator.userAgent);
 const savedName = () => cleanName(store.get('name', ''), '');
 const lobbySettings = () => cleanSettings(store.get('lobby', null), cleanSettings(settings));
 
@@ -535,15 +570,32 @@ async function createLobby() {
   }
 }
 
+// What the code field says when its text is not a room code.
+const CODE_HELP = {
+  empty: 'Type the room code first: six letters and digits, like K7MP2Q.',
+  link: 'That link has no room code in it. Ask the host for the invite link or the six-character code.',
+  format: 'That is not a room code. Codes are six letters and digits, like K7MP2Q (never 0, O, 1, I or L).',
+};
 async function joinLobby() {
+  if (joinManual) {
+    const r = parseRoomCode($('join-input').value);
+    if (r.error) {
+      $('join-status').textContent = CODE_HELP[r.error];
+      $('join-input').setAttribute('aria-invalid', 'true'); $('join-input').focus();
+      return;
+    }
+    joinCode = r.code; $('join-input').value = r.code; $('join-input').removeAttribute('aria-invalid');
+  }
   const name = cleanName($('join-name').value, '');
   if (!name) { $('join-status').textContent = 'Pick a name first: the others see it at the table.'; $('join-name').focus(); return; }
   store.set('name', name);
+  // A typed code becomes the page's invite: a reload rejoins the same seat, as from a link.
+  if (joinManual) history.replaceState(null, '', location.pathname + '?room=' + joinCode + location.hash);
   leaveRoom();
   const attempt = ++joinAttempt;
   const saved = store.get('room', null);
   const resume = saved && saved.code === joinCode && typeof saved.secret === 'string' ? saved.secret : undefined;
-  $('join-go').disabled = true; $('join-name').disabled = true;
+  $('join-go').disabled = true; $('join-name').disabled = true; $('join-input').disabled = true;
   $('join-status').textContent = 'Rowing out to the table\u2026';
   let room = null;
   try {
@@ -558,7 +610,7 @@ async function joinLobby() {
   } catch (e) {
     if (attempt === joinAttempt) showNotice('Could not join', failureText(e, 'guest'), () => { setScreen('join'); joinLobby(); });
   } finally {
-    $('join-go').disabled = false; $('join-name').disabled = false;
+    $('join-go').disabled = false; $('join-name').disabled = false; $('join-input').disabled = false;
   }
 }
 
@@ -581,13 +633,15 @@ function onRoom() {
 }
 
 function roomEnded(r) {
-  const reason = r.reason;
-  if (reason === 'host-left' || reason === 'closed') store.set('room', null);
+  // A guest whose own network dropped sees the same close as a host leaving; its saved seat stays so the link rejoins.
+  const reason = r.reason, offline = navigator.onLine === false;
+  if ((reason === 'host-left' || reason === 'closed') && !offline) store.set('room', null);
   leaveRoom();
   if (reason === 'full') showNotice('The table is full', `Six people are already in this lobby. Ask the host to make room, or play solo.`);
   else if (reason === 'replaced') showNotice('Playing in another tab', 'You opened this table in another tab or window. Your seat moved there.');
   else if (reason === 'version') showNotice('Different version', 'The host is running a different version of Bluff Harbour. Reload the page and try again.');
   else if (reason === 'lost') showNotice('Could not join', 'The connection to the host closed before you got in. Try the link again.');
+  else if (offline) showNotice('Connection lost', 'This device went offline, so it left the table. When you are back online, open the invite link again to take your seat back.');
   else showNotice('The host left', 'The table is closed. Thanks for playing!');
 }
 
@@ -608,6 +662,8 @@ function paintLobby() {
   const link = roomCode ? inviteLink(roomCode) : '';
   $('invite-link').value = link || 'Opening the harbour\u2026';
   $('invite-copy').disabled = !link;
+  $('invite-share').hidden = !canShare();
+  $('invite-share').disabled = !link;
   $('lobby-code').textContent = roomCode || '\u2026';
   if (!l) { $('lobby-status').textContent = 'Getting the table list\u2026'; return; }
   const list = $('lobby-players');
@@ -636,7 +692,7 @@ function paintLobby() {
   $('lobby-start').disabled = !roomCode;
   $('lobby-leave').textContent = host ? 'Close lobby' : 'Leave';
   $('lobby-status').textContent = host
-    ? (roomCode ? 'Send the link to your friends. Start when everyone is here; computer players fill the empty seats.' : 'Opening the harbour\u2026')
+    ? (roomCode ? 'Send the link or read out the room code. Start when everyone is here; computer players fill the empty seats.' : 'Opening the harbour\u2026')
     : 'Waiting for the host to start the table.';
 }
 
@@ -673,6 +729,15 @@ async function copyInvite() {
   if (!ok) $('invite-link').select();
   clearTimeout(copyInvite.t); copyInvite.t = setTimeout(() => { $('invite-copy').textContent = 'Copy'; }, 1600);
 }
+// Inside the Android app the host's share sheet; otherwise the browser's, where there is one. Copy stays either way.
+const canShare = () => typeof globalThis.BluffHarbourHost?.share === 'function' || typeof navigator.share === 'function';
+async function shareInvite() {
+  if (!roomCode) return;
+  const text = `Join my Bluff Harbour table: ${inviteLink(roomCode)} (room ${roomCode})`;
+  const host = globalThis.BluffHarbourHost;
+  if (typeof host?.share === 'function') { host.share(text); return; }
+  try { await navigator.share({ title: 'Bluff Harbour', text }); } catch { /* dismissed or refused: Copy still works */ }
+}
 
 $('bots-down').addEventListener('click', () => stepBots(-1));
 $('bots-up').addEventListener('click', () => stepBots(1));
@@ -680,24 +745,35 @@ $('lb-wild').addEventListener('change', e => { audio.sfx('pick'); hostSet({ ones
 $('lb-exact').addEventListener('change', e => { audio.sfx('pick'); hostSet({ exactCall: e.target.checked }); });
 $('lobby-name').addEventListener('change', commitName);
 $('invite-copy').addEventListener('click', () => { audio.sfx('click'); copyInvite(); });
+$('invite-share').addEventListener('click', () => { audio.sfx('click'); shareInvite(); });
 $('invite-link').addEventListener('focus', e => e.target.select());
 $('lobby-start').addEventListener('click', () => { if (session.kind !== 'host') return; audio.unlock(); audio.sfx('click'); commitName(); session.room.deal(); });
 $('lobby-leave').addEventListener('click', () => { audio.sfx('click'); toTitle(); });
 $('join-go').addEventListener('click', () => { audio.unlock(); audio.sfx('click'); joinLobby(); });
 $('join-back').addEventListener('click', () => { audio.sfx('click'); toTitle(); });
+$('join-input').addEventListener('input', () => { $('join-input').removeAttribute('aria-invalid'); if (!$('join-go').disabled) $('join-status').textContent = ''; });
 $('notice-ok').addEventListener('click', () => { audio.sfx('click'); toTitle(); });
 $('notice-retry').addEventListener('click', () => { audio.sfx('click'); const f = noticeRetry; if (f) f(); });
 $('res-lobby').addEventListener('click', () => { audio.sfx('click'); if (session.kind === 'host') session.room.toLobby(); });
 // Closing the page: the host tells guests the table is closed; a guest frees its seat for the advisor at once.
 addEventListener('pagehide', () => { if (inRoom()) { const r = session.room; if (session.kind === 'host') r.close(); else r.leave(); } });
 
-function showJoin() {
+// From an invite link the code is known; from the title's Join lobby the player types or pastes it.
+function showJoin(manual = false) {
+  joinManual = manual;
+  $('join-app').hidden = true;
+  $('join-invited').hidden = manual; $('join-ask').hidden = !manual; $('join-code-field').hidden = !manual;
+  $('join-back').textContent = manual ? 'Back' : 'Play solo instead';
   $('join-code').textContent = joinCode || '';
   $('join-name').value = savedName();
   $('join-status').textContent = '';
+  $('join-input').removeAttribute('aria-invalid');
+  if (manual) { $('join-input').value = ''; setScreen('join'); $('join-input').focus(); return; }
   if (!joinCode) { showNotice('That link looks broken', 'The room code in the link is missing or malformed. Ask the host for a fresh link, or play solo.'); return; }
   if (!canLobby) { showNotice('Lobbies need a browser tab', 'This page cannot open network connections here. Open the invite link directly in your browser to join the table.'); return; }
   setScreen('join');
+  $('join-app').href = 'app/?room=' + encodeURIComponent(joinCode);
+  $('join-app').hidden = inApp || !onAndroid;
   // Coming back to a table you sat at: rejoin with the saved seat straight away.
   const saved = store.get('room', null);
   if (saved && saved.code === joinCode && saved.secret && savedName()) joinLobby();
@@ -706,9 +782,11 @@ function showJoin() {
 
 // ---------- menus ----------
 const gesture = () => audio.unlock();
-$('btn-lobby').hidden = !canLobby;
+$('lobby-pair').hidden = !canLobby;
+$('app-link').hidden = inApp || !canLobby;
 $('start').addEventListener('click', () => { gesture(); audio.sfx('click'); startTable(); });
 $('btn-lobby').addEventListener('click', () => { gesture(); audio.sfx('click'); createLobby(); });
+$('btn-join').addEventListener('click', () => { gesture(); audio.sfx('click'); showJoin(true); });
 $('btn-setup').addEventListener('click', () => { gesture(); audio.sfx('click'); buildSetup(); setScreen('setup'); $('setup-go').focus(); });
 $('btn-how').addEventListener('click', () => { gesture(); audio.sfx('click'); setScreen('howto'); $('how-back').focus(); });
 $('how-back').addEventListener('click', () => { audio.sfx('click'); setScreen('title'); $('start').focus(); });
@@ -725,6 +803,7 @@ addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       e.preventDefault();
       if (e.target.id === 'join-name') $('join-go').click();
+      else if (e.target.id === 'join-input') { if ($('join-name').value.trim()) $('join-go').click(); else $('join-name').focus(); }
       else if (e.target.id === 'lobby-name') commitName();
     }
     return;

@@ -7,10 +7,10 @@ Liar's dice at a dockside tavern table. Play alone against computer players, or 
 ## Playing with friends
 
 1. Open the game and choose **Create lobby**.
-2. Copy the invite link and send it. Anyone who opens it picks a name and lands in your lobby (up to six people).
+2. Copy or share the invite link, or read out the six-character room code. Anyone who opens the link, or chooses **Join lobby** and types the code, picks a name and lands in your lobby (up to six people).
 3. Choose how many computer players fill the empty seats and which rules apply, then **Start table**.
 
-The lobby creator's browser runs the table. If the creator closes the page, the table ends. A guest who drops out is played by the house until they reopen the link, which gives them their seat back. Someone who joins while a table is in play watches until the next deal.
+The lobby creator's device runs the table. If the creator closes the game, the table ends. A guest who drops out is played by the house until they reopen the link, which gives them their seat back. Someone who joins while a table is in play watches until the next deal. People on the website and people in the Android app can sit at the same table.
 
 Players connect to each other directly (WebRTC). A few networks block that; those players see a message saying the host could not be reached.
 
@@ -36,6 +36,14 @@ Checks:
 node design/tests/harness.mjs   # rules, bots, hidden information
 node design/tests/room.mjs      # lobby protocol: host and guests over in-memory channels
 ```
+
+## Android app
+
+**Download:** https://veigapunk.github.io/bluff-harbour-online/app/ (the APK itself is the latest release on https://github.com/VeigaPunk/bluff-harbour-online/releases). It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the download page walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
+
+The app is the same game full-screen in landscape. Invite links created in the app point at the website, so anyone can open them. If you have the app and open an invite link in your phone's browser, the join screen offers **Open in the Android app**.
+
+`android/` is the small native wrapper. `tools/build-apk.sh` builds the signed release APK; it needs JDK 17 or newer, the Android SDK (platform 36 and build-tools) and a signing key described at the top of that script. Only files tracked by git are packed into the APK. `tools/release-apk.sh` publishes the built APK as the latest release of the public repository (`--dry-run` shows what it would do).
 
 ## How the lobby works
 

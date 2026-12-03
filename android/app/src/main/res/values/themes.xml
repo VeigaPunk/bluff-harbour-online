@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="oak_ink">#FF1A1210</color>
+    <color name="oak_panel">#FF2A1A12</color>
+    <color name="brass">#FFC79A4A</color>
+    <color name="ivory">#FFF4ECD8</color>
+
+    <!-- Dark from the first frame: the window shows dark oak until the page paints. -->
+    <style name="Theme.BluffHarbour" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/oak_ink</item>
+        <item name="android:colorBackground">@color/oak_ink</item>
+        <item name="android:colorPrimary">@color/oak_panel</item>
+        <item name="android:colorAccent">@color/brass</item>
+        <item name="android:statusBarColor">@color/oak_ink</item>
+        <item name="android:navigationBarColor">@color/oak_ink</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28">shortEdges</item>
+    </style>
+</resources>

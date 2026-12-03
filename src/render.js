@@ -934,11 +934,13 @@ function drawCandleFlame(c, now, G) {
 
 // ---------------------------------------------------------------- slate
 
-const FONT_BIG = 'bold 27px "Trebuchet MS", Verdana, sans-serif';
-const FONT_X = 'bold 18px "Trebuchet MS", Verdana, sans-serif';
-const FONT_SMALL = 'bold 12px "Trebuchet MS", Verdana, sans-serif';
-const FONT_OPEN = 'bold 14px "Trebuchet MS", Verdana, sans-serif';
-const FONT_GHOST = 'bold 13px "Trebuchet MS", Verdana, sans-serif';
+// Chalk lettering uses the interface reading face (style.css @font-face 'Harbour Mono').
+const CHALK_FACE = '"Harbour Mono", ui-monospace, monospace';
+const FONT_BIG = 'bold 26px ' + CHALK_FACE;
+const FONT_X = 'bold 18px ' + CHALK_FACE;
+const FONT_SMALL = 'bold 11px ' + CHALK_FACE;
+const FONT_OPEN = 'bold 12px ' + CHALK_FACE;
+const FONT_GHOST = 'bold 12px ' + CHALK_FACE;
 const SLATE_PAD = 12;
 
 // Chalk lettering with a faint dark under-stroke so it stays legible on the board.

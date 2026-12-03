@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- An ivory die on a brass edge, ink outline, two-tone shading and one hard highlight (design/style.md). -->
+    <path android:pathData="M41,30 H71 A11,11 0 0 1 82,41 V71 A11,11 0 0 1 71,82 H41 A11,11 0 0 1 30,71 V41 A11,11 0 0 1 41,30 Z" android:fillColor="#FF4A1A14" />
+    <path android:pathData="M38,27 H68 A11,11 0 0 1 79,38 V68 A11,11 0 0 1 68,79 H38 A11,11 0 0 1 27,68 V38 A11,11 0 0 1 38,27 Z" android:fillColor="#FFC79A4A" android:strokeColor="#FF1A1210" android:strokeWidth="2.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M39,31 H68 A8,8 0 0 1 76,39 V68 A8,8 0 0 1 68,76 H39 A8,8 0 0 1 31,68 V39 A8,8 0 0 1 39,31 Z" android:fillColor="#FFCFC3A6" />
+    <path android:pathData="M39,31 H65 A8,8 0 0 1 73,39 V65 A8,8 0 0 1 65,73 H39 A8,8 0 0 1 31,65 V39 A8,8 0 0 1 39,31 Z" android:fillColor="#FFF4ECD8" />
+    <path android:pathData="M37,34.5 H55" android:strokeColor="#FFFFFAF0" android:strokeWidth="2" android:strokeLineCap="round" />
+    <path android:pathData="M36.8,41.0 A4.2,4.2 0 1 0 45.2,41.0 A4.2,4.2 0 1 0 36.8,41.0 Z M59.8,41.0 A4.2,4.2 0 1 0 68.2,41.0 A4.2,4.2 0 1 0 59.8,41.0 Z M48.3,52.5 A4.2,4.2 0 1 0 56.7,52.5 A4.2,4.2 0 1 0 48.3,52.5 Z M36.8,64.0 A4.2,4.2 0 1 0 45.2,64.0 A4.2,4.2 0 1 0 36.8,64.0 Z M59.8,64.0 A4.2,4.2 0 1 0 68.2,64.0 A4.2,4.2 0 1 0 59.8,64.0 Z" android:fillColor="#FF1A1210" />
+</vector>

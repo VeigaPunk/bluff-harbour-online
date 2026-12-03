@@ -55,6 +55,24 @@ export function cleanSettings(s, base = { bots: 3, onesWild: true, exactCall: fa
 // Computer players actually dealt for `humans` people: the host's choice, kept within 2..6 seats.
 export const botsFor = (humans, wanted) => Math.max(Math.max(0, 2 - humans), Math.min(wanted, MAX_HUMANS - humans));
 
+// Room codes: six characters from an alphabet without look-alikes (no 0/O, 1/I/L). net.js generates them; people
+// type them, so parseRoomCode() accepts a bare code in any case with spaces or dashes, or any text carrying
+// `room=CODE` (a page link, the app's own join link, a whole share message).
+export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const CODE_LENGTH = 6;
+const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{${CODE_LENGTH}}$`);
+// Returns { code } or { error }: 'empty' (nothing typed), 'link' (a link without a room code) or 'format'.
+export function parseRoomCode(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return { error: 'empty' };
+  const m = /(?:^|[?&#\s])room=([^&#\s]*)/i.exec(text);
+  let raw = text;
+  if (m) { try { raw = decodeURIComponent(m[1]); } catch { raw = m[1]; } }
+  else if (/^[a-z][a-z0-9+.-]*:|[/?=]/i.test(text)) return { error: 'link' };
+  const code = raw.toUpperCase().replace(/[\s-]+/g, '');
+  return CODE_RE.test(code) ? { code } : { error: 'format' };
+}
+
 export function parseMessage(text, maxBytes) {
   if (typeof text !== 'string' || text.length > maxBytes) return null;
   let m;

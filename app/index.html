@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bluff Harbour for Android</title>
+<meta name="description" content="Download Bluff Harbour for Android: liar's dice at a dockside tavern table. Invite links open in the app, and app players share tables with players on the website.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='14' height='14' rx='3' fill='%23f4ecd8' stroke='%231a1210'/%3E%3Ccircle cx='5' cy='5' r='1.5' fill='%231a1210'/%3E%3Ccircle cx='8' cy='8' r='1.5' fill='%231a1210'/%3E%3Ccircle cx='11' cy='11' r='1.5' fill='%231a1210'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main class="page">
+  <header class="masthead">
+    <h1><span>Bluff</span> Harbour</h1>
+    <p class="tagline">for Android</p>
+  </header>
+
+  <section id="invite" class="panel" hidden>
+    <h2>Open this invite in the app</h2>
+    <p class="room">Room <b id="invite-code"></b></p>
+    <a id="open-app" class="btn brass big">Open in the app</a>
+    <p id="open-note" role="status" hidden>The app did not open. It is probably not installed yet: download it below, install it, then tap Open in the app again.</p>
+    <a id="play-web" href="../">Keep playing in the browser</a>
+  </section>
+
+  <section id="get" class="panel">
+    <h2>The Android app</h2>
+    <p>Bluff Harbour is liar's dice at a dockside tavern table. The app is the same game full-screen in landscape. Create a lobby and Share hands the invite to any app on your phone; an invite someone sends you can be opened in the app from its join page. People in the app and on the website sit at the same tables.</p>
+    <p class="download-row"><a id="download" class="btn brass big" href="https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk">Download the APK</a></p>
+    <p class="small">Needs Android 8.0 or later. Free, from the game's public GitHub releases.</p>
+  </section>
+
+  <section id="install" class="panel">
+    <h2>Installing</h2>
+    <ol>
+      <li>Tap Download. Your browser may warn that the file can harm your device: the app is not from the Play Store, so Android treats it as unknown; keep it.</li>
+      <li>Open bluff-harbour.apk from the download notification or your Downloads.</li>
+      <li>If Android says your browser is not allowed to install apps, open the settings it offers, turn on Allow from this source, go back and tap Install.</li>
+      <li>Open Bluff Harbour from your apps.</li>
+    </ol>
+    <p>To update, download the latest APK and install it over the old one; your name and settings stay.</p>
+  </section>
+
+  <section id="check" class="panel">
+    <h2>Checking the download</h2>
+    <p>Every release is signed with the same key. Its signing certificate SHA-256 is:</p>
+    <code id="cert"><span>5944d562776111266e7c676c3fd4eda1</span><span>229994aac4218bb14a2c5fc1397adeff</span></code>
+    <p>With the Android SDK: <code class="cmd">apksigner verify --print-certs bluff-harbour.apk</code></p>
+    <p>Android also refuses to install an update signed with any other key.</p>
+  </section>
+
+  <nav class="foot" aria-label="Bluff Harbour links">
+    <a href="../">&lsaquo; Back to the game</a>
+    <a href="https://github.com/VeigaPunk/bluff-harbour-online/releases">All releases</a>
+  </nav>
+</main>
+</body>
+</html>

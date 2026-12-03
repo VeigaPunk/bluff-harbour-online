@@ -1,7 +1,11 @@
 // Room protocol test: a host and several guests over in-memory channels, driven by the real logic.js.
 // Run: node design/tests/room.mjs  (exit 0 = pass)
 import * as L from '../../logic.js';
-import { createHost, createGuest, channelPair, LIMITS, PROTOCOL, TICK_MS, MAX_HUMANS, sanitizeView } from '../../src/room.js';
+import { createHost, createGuest, channelPair, LIMITS, PROTOCOL, TICK_MS, MAX_HUMANS, sanitizeView, parseRoomCode, CODE_ALPHABET, CODE_LENGTH } from '../../src/room.js';
+import { newRoomCode, inviteLink } from '../../src/net.js';
+import { inviteCode, openAppHref, schemeLink, APK_URL, PACKAGE } from '../../app/links.js';
+const PUBLIC_BASE = 'https://veigapunk.github.io/bluff-harbour-online/';
+const inviteLinkFor = c => PUBLIC_BASE + '?room=' + c;
 
 let failures = 0, passes = 0;
 function check(cond, label) {
@@ -353,6 +357,85 @@ section('ticks from elapsed time');
   const g3 = w3.join('Anne');
   w3.host.close(); w3.flush();
   check(g3.guest.status === 'closed' && g3.guest.reason === 'host-left', 'host close: guest sees the table closed');
+}
+
+section('room codes: generated, typed and pasted');
+{
+  const ok = (input, code, label) => { const r = parseRoomCode(input); check(r.code === code && !r.error, `${label}: ${JSON.stringify(input)} -> ${JSON.stringify(r)}`); };
+  const bad = (input, error, label) => { const r = parseRoomCode(input); check(!r.code && r.error === error, `${label}: ${JSON.stringify(input)} -> ${JSON.stringify(r)}`); };
+  ok('K7MP2Q', 'K7MP2Q', 'bare code');
+  ok('  k7mP2q \n', 'K7MP2Q', 'mixed case with spaces round it');
+  ok('K7M P2Q', 'K7MP2Q', 'code read out in two groups');
+  ok('k7m-p2q', 'K7MP2Q', 'code with a dash');
+  ok('https://veigapunk.github.io/bluff-harbour-online/?room=K7MP2Q', 'K7MP2Q', 'public site link');
+  ok('http://192.168.1.4:8080/index.html?room=k7mp2q', 'K7MP2Q', 'local page link with index.html, lower case');
+  ok('https://appassets.androidplatform.net/index.html?room=K7MP2Q&x=1', 'K7MP2Q', 'app origin link with more parameters');
+  ok('https://example.org/bh/?autostart&room=K7MP2Q#top', 'K7MP2Q', 'room after another parameter, with a fragment');
+  ok('bluffharbour://join?room=K7MP2Q', 'K7MP2Q', 'app deep link');
+  ok('BLUFFHARBOUR://JOIN?ROOM=K7MP2Q', 'K7MP2Q', 'app deep link in capitals');
+  ok('Join my Bluff Harbour table: https://veigapunk.github.io/bluff-harbour-online/?room=K7MP2Q (room K7MP2Q)', 'K7MP2Q', 'whole share message');
+  ok('?room=K7MP2Q', 'K7MP2Q', 'query part only');
+  ok('room=K7MP2Q', 'K7MP2Q', 'room= only');
+  ok('https://veigapunk.github.io/bluff-harbour-online/?room=K7M%20P2Q', 'K7MP2Q', 'percent-encoded space in the link');
+  bad('', 'empty', 'empty');
+  bad('   ', 'empty', 'only spaces');
+  bad('K7MP2', 'format', 'five characters');
+  bad('K7MP2QX', 'format', 'seven characters');
+  bad('K7MP0Q', 'format', 'zero is not in the alphabet');
+  bad('KOMP2Q', 'format', 'O is not in the alphabet');
+  bad('K1MP2Q', 'format', 'one is not in the alphabet');
+  bad('KIMPLQ', 'format', 'I and L are not in the alphabet');
+  bad('K7MP2Q!', 'format', 'punctuation');
+  bad('Bluff Harbour', 'format', 'words');
+  bad('https://veigapunk.github.io/bluff-harbour-online/', 'link', 'link without a room');
+  bad('bluffharbour://join', 'link', 'deep link without a room');
+  bad('https://veigapunk.github.io/bluff-harbour-online/?room=', 'format', 'empty room parameter');
+  bad('https://veigapunk.github.io/bluff-harbour-online/?room=K7MP0Q', 'format', 'link with a malformed code');
+  bad('https://example.org/?bedroom=K7MP2Q', 'link', 'a parameter merely ending in room');
+  bad('%E0%A4%A', 'format', 'broken percent escape');
+  check(CODE_ALPHABET.length === 31 && !/[0O1IL]/.test(CODE_ALPHABET) && CODE_LENGTH === 6, 'code alphabet has no look-alikes');
+  let all = true;
+  for (let i = 0; i < 500; i++) { const c = newRoomCode(); if (parseRoomCode(c).code !== c || parseRoomCode(c.toLowerCase()).code !== c || parseRoomCode(inviteLinkFor(c)).code !== c) all = false; }
+  check(all, 'every generated code, its lower case and its invite link parse back to the code');
+  globalThis.location = { origin: 'http://127.0.0.1:4331', pathname: '/sub/index.html' };
+  const PAGE = 'http://127.0.0.1:4331/sub/index.html?room=K7MP2Q';
+  check(inviteLink('K7MP2Q') === PAGE, 'invite link on a web page keeps the page URL');
+  const withHost = (host, want, label) => { globalThis.BluffHarbourHost = host; const got = inviteLink('K7MP2Q'); check(got === want, `${label}: ${got}`); };
+  const app = publicUrl => ({ share() {}, version: () => 'test', publicUrl });
+  withHost(app(() => PUBLIC_BASE), PUBLIC_BASE + '?room=K7MP2Q', 'inside the app the link is built on publicUrl()');
+  withHost({ share() {}, version: () => 'test' }, PAGE, 'a host without publicUrl() falls back to the page');
+  withHost(app(() => 'javascript:alert(1)'), PAGE, 'a javascript: answer falls back to the page');
+  withHost(app(() => 'http://example.com/'), PAGE, 'a plain http answer falls back to the page');
+  withHost(app(() => ''), PAGE, 'an empty answer falls back to the page');
+  withHost(app(() => null), PAGE, 'a null answer falls back to the page');
+  withHost(app(() => { throw new Error('bridge gone'); }), PAGE, 'a throwing bridge falls back to the page');
+  withHost(app(() => PUBLIC_BASE + '?x=1#y'), PUBLIC_BASE + '?room=K7MP2Q', 'query and fragment are dropped from the base');
+  withHost(app(() => 'https://example.org/game'), 'https://example.org/game/?room=K7MP2Q', 'the base path gains its closing slash');
+  delete globalThis.BluffHarbourHost; delete globalThis.location;
+}
+
+section('Android app page links (app/links.js)');
+{
+  check(inviteCode('?room=k7mp2q') === 'K7MP2Q', 'the page takes a code in any case');
+  check(inviteCode('?room=K7-MP2Q&x=1') === 'K7MP2Q', 'dashes and other parameters are tolerated like in the game');
+  for (const search of ['', '?x=1', '?room=', '?room=K7MP0Q', '?room=K7MP2QQ', '?room=%3Cscript%3E', '?room=%3Cimg%20src%3Dx%3E', '?room=javascript:alert(1)', '?room=%E0%A4%A'])
+    check(inviteCode(search) === null, `no invite for ${JSON.stringify(search)}`);
+  const CHROME = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  const SAMSUNG = 'Mozilla/5.0 (Linux; Android 13; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36';
+  const FIREFOX = 'Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0';
+  const DESKTOP = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const back = 'https://veigapunk.github.io/bluff-harbour-online/app/?room=K7MP2Q#no-app';
+  for (const [ua, name] of [[CHROME, 'Chrome'], [SAMSUNG, 'Samsung Internet']]) {
+    const href = openAppHref('K7MP2Q', ua, back);
+    const m = /^intent:\/\/join\?room=([^#]*)#Intent;(.*);end$/.exec(href);
+    const fields = new Map((m ? m[2] : '').split(';').map(f => [f.slice(0, f.indexOf('=')), f.slice(f.indexOf('=') + 1)]));
+    check(m && m[1] === 'K7MP2Q' && fields.get('scheme') === 'bluffharbour' && fields.get('package') === PACKAGE, `${name}: intent carries the code, scheme and package: ${href}`);
+    check(decodeURIComponent(fields.get('S.browser_fallback_url') || '') === back, `${name}: without the app the browser comes back to the page`);
+  }
+  check(PACKAGE === 'io.github.veigapunk.bluffharbour', 'the intent names the app id from android/app/build.gradle.kts');
+  check(openAppHref('K7MP2Q', FIREFOX, back) === schemeLink('K7MP2Q') && schemeLink('K7MP2Q') === 'bluffharbour://join?room=K7MP2Q', 'other Android browsers get the plain deep link');
+  check(openAppHref('K7MP2Q', DESKTOP, back) === 'bluffharbour://join?room=K7MP2Q', 'desktop browsers get the plain deep link');
+  check(APK_URL === 'https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk', 'download points at the latest public release asset');
 }
 
 console.log(`${passes} passed, ${failures} failed`);

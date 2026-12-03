@@ -11,8 +11,8 @@ const { slug, id } = JSON.parse(readFileSync(join(root, 'opengame.json'), 'utf8'
 
 // Mirrors textExtensions in opengame/game-projects.ts; anything else must go through the asset library.
 const text = /\.(html|htm|css|js|mjs|cjs|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
-// Repository tooling and binary sources stay out of the workspace game.
-const reserved = new Set(['game.json', 'trailer', 'assets-src', 'tools', 'opengame.json']);
+// Repository tooling, binary sources and the site-only Android download page stay out of the workspace game.
+const reserved = new Set(['game.json', 'trailer', 'assets-src', 'tools', 'android', 'app', 'opengame.json']);
 const files = [];
 const skipped = [];
 

@@ -1,9 +1,9 @@
 // PeerJS adapter: gives room.js plain string channels over WebRTC data channels.
 // PeerJS (vendor/peerjs, pinned) is loaded only when a lobby is created or joined; solo play never touches it.
 // Signalling runs through the public PeerJS server; the room code, prefixed, is the host's peer id.
+import { CODE_ALPHABET, CODE_LENGTH } from './room.js';
 
 const PREFIX = 'bluff-harbour-v1-';
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const OPEN_MS = 12000, CONNECT_MS = 15000;
 
 // Lobbies need WebRTC and a real origin; a sandboxed frame (opaque origin, e.g. the Studio play page) has neither
@@ -19,17 +19,25 @@ export function lobbySupported() {
 }
 
 export function newRoomCode() {
-  const b = new Uint8Array(6);
+  const b = new Uint8Array(CODE_LENGTH);
   crypto.getRandomValues(b);
-  return Array.from(b, x => ALPHABET[x % ALPHABET.length]).join('');
+  return Array.from(b, x => CODE_ALPHABET[x % CODE_ALPHABET.length]).join('');
 }
-export function normalizeCode(s) {
-  const c = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return c.length >= 4 && c.length <= 12 ? c : null;
+// Inside the Android app the page URL is not shareable: the app names the public site through
+// BluffHarbourHost.publicUrl(). Its answer is untrusted text: only an https URL counts, cut to origin + path
+// ending in '/'. Anything else, or no such method, falls back to the current page (sub-path and index.html kept).
+function appSiteBase() {
+  const host = globalThis.BluffHarbourHost;
+  if (typeof host?.publicUrl !== 'function') return null;
+  try {
+    const u = new URL(String(host.publicUrl()));
+    if (u.protocol !== 'https:' || !u.hostname) return null;
+    return u.origin + (u.pathname.endsWith('/') ? u.pathname : u.pathname + '/');
+  } catch { return null; }
 }
-// The current page (sub-path and index.html kept as they are) plus ?room=CODE.
 export function inviteLink(code) {
-  return location.origin + location.pathname + '?room=' + encodeURIComponent(code);
+  const page = appSiteBase() || location.origin + location.pathname;
+  return page + '?room=' + encodeURIComponent(code);
 }
 
 export class NetError extends Error {
