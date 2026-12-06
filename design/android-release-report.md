@@ -144,3 +144,49 @@ With 1.0.0 installed and its lobby name saved, `adb install -r` of 1.1.0 → Suc
   "Connection lost: This device went offline, so it left the table. …". Every other item as in 1.0.0.
 - `tools/release-apk.sh --dry-run` → plan for `v1.1.0`, no refusal; then the real run published `v1.1.0` with the
   single asset `bluff-harbour.apk`. The latest-download URL serves a file with the SHA-256 above.
+
+# Android app 1.1.1: release checks (2026-12-06)
+
+1.1.1 bundles the web fixes of `b380f29` and `c963a39`: outside the OpenGame workspace the game asks only for files
+it ships (no failed requests or console errors on load), the music list shows the two pieces that play, the
+first-turn tip names Bid or Raise as the button reads, the decisions review says "there were none" and "there was
+1", a portrait-touch hint on the website, and a menu screen opened during the 450 ms preloader stays the game's
+screen. The wrapper is unchanged apart from `versionName` 1.1.1 / `versionCode` 4. Same emulator
+(`medium_phone`, Android 16); lobbies used the real public PeerJS signalling server.
+
+## Build
+
+- `tools/build-apk.sh` twice from `main` (`c963a39`) → the same SHA-256 both times:
+  `51f32467b7aea093cdab6230319fdc481c07d51e2fd7e3324f1d86885f2ff69f`, 1538090 bytes, certificate SHA-256
+  `5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff` (the same key).
+- `apksigner verify --min-sdk-version 26` → verifies. `aapt2 dump badging` differs from 1.1.0 only in
+  `versionCode='4' versionName='1.1.1'` (minSdk 26, targetSdk 36, the same permissions).
+- `assets/` = exactly the 26 git-tracked runtime files, each with the same git blob id as `main`.
+
+## Mixed versions at one table
+
+After the site was published: `node design/tests/android-lobby.mjs --apk bluff-harbour-1.1.0.apk` (the `v1.1.0`
+release asset, SHA-256 `99d61fc8…05d7`) against the 1.1.1 site → 11 passed, 0 failed: the 1.1.0 app hosted and the
+1.1.1 browser joined, both bid and were accepted; the 1.1.1 browser hosted, the 1.1.0 app joined by deep link and by
+typed code and both bid at the browser's table.
+
+Before `c963a39`, step b1 (the browser creates a lobby right after loading) failed three runs in a row: Create lobby,
+used within the preloader's first 450 ms, opened the lobby while the page went on reporting the title screen, so
+the check never saw the lobby screen. The 1.1.0 audit's one `netloss` time-out ("waiting for a room code") looks
+like the same race; it was not rerun here.
+
+## Upgrade over 1.1.0
+
+With 1.1.0 installed (lobby name "Droid" saved, its first table already played), `adb install -r` of 1.1.1 →
+Success; `dumpsys package`: versionName 1.1.1, versionCode 4, `firstInstallTime` unchanged; Create lobby shows
+"Droid"; Play deals without the first-table card. App data kept.
+
+## 1.1.1 on the device
+
+- Install-and-launch smoke → PASS (no fatal exception, ANR or WebView console error in logcat); the music dock
+  shows "Chill Ol' Fan" playing where 1.1.0 named a piece it could not play.
+- `node design/tests/android-audit.mjs --apk bluff-harbour-1.1.1.apk --only solo,keyboard,back,rotate,persist,audio,deeplink,background`
+  against the published site → 8 passed, 0 failed.
+- `node design/tests/android-lobby.mjs --apk bluff-harbour-1.1.1.apk` against the published site → 11 passed, 0 failed.
+- `tools/release-apk.sh --dry-run` → plan for `v1.1.1`, no refusal; the real run published `v1.1.1` with the single
+  asset `bluff-harbour.apk`; the latest-download URL serves a file with the SHA-256 above.

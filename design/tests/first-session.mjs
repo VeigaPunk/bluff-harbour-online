@@ -33,12 +33,20 @@ const { chromium } = loadPlaywright();
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: ['--autoplay-policy=no-user-gesture-required'] });
 const context = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference' });
 const page = await context.newPage();
-const report = { size: `${W}x${H}`, touch, reduced, errors: [], failed: [], steps: [], why: [], skip: null, call: null, review: [], selfTests: null };
+const report = { size: `${W}x${H}`, touch, reduced, errors: [], failed: [], cancelled: [], steps: [], why: [], skip: null, call: null, review: [], selfTests: null };
 const step = s => { report.steps.push(s); console.log('  ' + s); };
 page.on('console', m => { if (m.type() === 'error') report.errors.push(m.text()); });
 page.on('pageerror', e => report.errors.push('pageerror: ' + e.message));
-page.on('response', r => { if (r.status() >= 400) report.failed.push(`${r.status()} ${new URL(r.url()).pathname}`); });
-page.on('requestfailed', r => report.failed.push(`failed ${new URL(r.url()).pathname}`));
+// Every 4xx/5xx and every request that did not complete is a failure, except one kind: over a slow link Chromium's
+// media loader cancels a range request of an <audio> file it has superseded (net::ERR_ABORTED). Those are listed
+// apart, and count as failures when the same file never answered 2xx.
+const served = new Set(), aborted = [];
+page.on('response', r => { if (r.status() >= 400) report.failed.push(`${r.status()} ${new URL(r.url()).pathname}`); else served.add(r.url()); });
+page.on('requestfailed', r => {
+  const why = r.failure()?.errorText || '';
+  if (r.resourceType() === 'media' && why === 'net::ERR_ABORTED') aborted.push(r.url());
+  else report.failed.push(`failed ${new URL(r.url()).pathname} ${why}`);
+});
 
 if (bots !== null || stakes !== null || exact) {
   await page.addInitScript(([b, s, x]) => {
@@ -156,8 +164,9 @@ if (report.reachedResult) {
 report.selfTests = await page.evaluate(() => window.__omGame.runSelfTests());
 const allPass = Object.values(report.selfTests).every(t => t.pass);
 step(`runSelfTests: ${Object.entries(report.selfTests).map(([k, v]) => `${k} ${v.pass ? 'pass' : 'FAIL'}`).join(', ')}`);
+for (const u of aborted) (served.has(u) ? report.cancelled : report.failed).push(`cancelled ${new URL(u).pathname}`);
 report.failed = [...new Set(report.failed)];
-step(`page errors ${report.errors.length}; failed requests ${report.failed.length}`);
+step(`page errors ${report.errors.length}; failed requests ${report.failed.length}; media range requests cancelled by the browser ${report.cancelled.length}`);
 writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2));
 await browser.close();
 const ok = report.reachedResult && report.errors.length === 0 && report.failed.length === 0 && allPass;
