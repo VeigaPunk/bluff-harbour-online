@@ -4,6 +4,8 @@ Liar's dice at a dockside tavern table. Play alone against computer players, or 
 
 **[Play in the browser](https://veigapunk.github.io/bluff-harbour-online/)** · **[Download the Android app (APK)](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)** · [Latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest)
 
+![A reveal at the table: the cups are up, the matching dice glow, and the line under the verdict says what the cups held and who loses a die](docs/reveal.webp)
+
 ## Playing alone
 
 Choose **Play** and you sit down with three computer players (change the table under **Table setup**). The first time, a short card shows the three rules that matter and lets you pick the **table stakes**: Greenhorn (loose players, a good table to learn on), Harbour (the house table) or Veteran (sharp, tight players). Stuck on your turn? **Ask the Old Salt** for the move a careful player would make. After each reveal a line under the verdict says what the cups held and who loses a die, and when the table is over the result screen looks back at your decisions next to the Old Salt's.
@@ -14,7 +16,9 @@ Choose **Play** and you sit down with three computer players (change the table u
 2. Copy or share the invite link, or read out the six-character room code. Anyone who opens the link, or chooses **Join lobby** and types the code, picks a name and lands in your lobby (up to six people).
 3. Choose how many computer players fill the empty seats and which rules apply, then **Start table**.
 
-The lobby creator's device runs the table. If the creator closes the game, the table ends. A guest who drops out is played by the house until they reopen the link, which gives them their seat back. Someone who joins while a table is in play watches until the next deal. People on the website and people in the Android app can sit at the same table.
+![The lobby: the room code to read out, the invite link to copy, your name, the computer players and the rules](docs/lobby.webp)
+
+The lobby creator's device runs the table. If the creator closes the game, the table ends. A guest who drops out is played by the house until they reopen the link, which gives them their seat back. Someone who joins while a table is in play watches until the next deal. People on the website, in the Android app and in the iOS app sit at the same tables.
 
 Players connect to each other directly (WebRTC). A few networks block that; those players see a message saying the host could not be reached.
 
@@ -24,6 +28,16 @@ Everyone rolls five dice under a cup and sees only their own. On your turn, rais
 
 - **Ones are wild** (on by default): ones count toward every other face. You can also bid on ones themselves; they then count only as ones. Moving onto ones needs half the standing count, rounded up. Leaving ones needs double the count plus one.
 - **Exact call** (optional): say "Spot on" when the bid is exactly right and everyone else loses a die. Miss and you lose one.
+
+## Android app
+
+**[Download bluff-harbour.apk](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)**: one tap on the phone downloads the app from the [latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest); open the file to install it. Nothing has to be built and no computer is needed. It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the [download page](https://veigapunk.github.io/bluff-harbour-online/app/) walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
+
+The app is the same game full-screen in landscape. Invite links created in the app point at the website, so anyone can open them. If you have the app and open an invite link in your phone's browser, the join screen offers **Open in the Android app**.
+
+## iPhone and iPad
+
+The same game is also an iOS app, from its own repository: **[VeigaPunk/bluff-harbour-ios](https://github.com/VeigaPunk/bluff-harbour-ios)**. It is not on the App Store; you install the IPA from its latest release with a sideloading tool such as AltStore, SideStore or Sideloadly, and its README walks through it. It needs iOS 16.0 or later and sits at the same tables as the website and the Android app.
 
 ## Running it yourself
 
@@ -44,13 +58,7 @@ node design/tests/first-session.mjs   # a first visit played through the real in
                                       # (serve the folder on port 4301 first; needs the playwright package)
 ```
 
-## Android app
-
-**[Download bluff-harbour.apk](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)**: one tap on the phone downloads the app from the [latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest); open the file to install it. Nothing has to be built and no computer is needed. It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the [download page](https://veigapunk.github.io/bluff-harbour-online/app/) walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
-
-The app is the same game full-screen in landscape. Invite links created in the app point at the website, so anyone can open them. If you have the app and open an invite link in your phone's browser, the join screen offers **Open in the Android app**.
-
-Building it yourself is only for people changing the app. `android/` is the small native wrapper. `tools/build-apk.sh` builds the signed release APK; it needs JDK 17 or newer, the Android SDK (platform 36 and build-tools) and a signing key described at the top of that script. Only files tracked by git are packed into the APK. `tools/release-apk.sh` publishes the built APK as the latest release of the public repository (`--dry-run` shows what it would do).
+Building the Android app yourself is only for people changing it. `android/` is the small native wrapper. `tools/build-apk.sh` builds the signed release APK; it needs JDK 17 or newer, the Android SDK (platform 36 and build-tools) and a signing key described at the top of that script. Only files tracked by git are packed into the APK. `tools/release-apk.sh` publishes the built APK as the latest release of the public repository (`--dry-run` shows what it would do).
 
 ## How the lobby works
 
@@ -63,4 +71,4 @@ The host's browser does hold the whole table, so the lobby creator is trusted th
 ## Third-party
 
 - `vendor/peerjs/`: PeerJS 1.5.5, MIT licence (see `vendor/peerjs/LICENSE`).
-- Music: two pieces from the author's own soundtrack are included. Other tracks named in `src/tracks.js` are not distributed with this repository and are skipped when missing.
+- Music: two pieces from the author's own soundtrack, `assets-src/music/*.ogg`, play at the table. Other pieces named in `src/tracks.js` are not distributed with this repository; the game never asks for them outside the author's own workspace.

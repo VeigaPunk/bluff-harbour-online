@@ -1,5 +1,5 @@
 // Bluff Harbour — procedural dockside tavern audio.
-// Contract (design/lanes.md): createAudio() -> { unlock, setMuted, isMuted, sfx, music, setIntensity }.
+// Contract (design/lanes.md): createAudio({ library }) -> { unlock, setMuted, isMuted, sfx, music, setIntensity }.
 // Every sound is synthesized with Web Audio; four recorded sounds replace their synth once they decode. No globals at import time.
 // All public calls are defensive: before unlock(), without an AudioContext, or while muted they
 // simply do nothing. Unknown sfx names are ignored.
@@ -61,9 +61,9 @@ const SFX_GAP = {
   out: 0.6, turn: 0.25, tick: 0.22, timeout: 0.8, win: 0.8, lose: 0.8,
 };
 
-// ElevenLabs foley, served from the workspace asset library. Complete literal URLs, tried first.
-// The same recordings ship in assets-src/audio/ (second source, for a standalone static host);
-// the synthesized versions above remain the fallback until one of them decodes.
+// ElevenLabs foley. Inside the OpenGame workspace (`library`) it comes from the asset library: complete literal URLs.
+// Everywhere else (the public site, the apps' bundled files) the same recordings ship in assets-src/audio/.
+// One source per sound; the synthesized versions above remain the fallback until it decodes.
 const RECORDED_URLS = {
   rattle: '/motion-api/assets/cc59bcfa-2fcc-459c-a48d-1e47c263dff4/versions/39598721-1f36-4d09-b86a-888fce642031/media',
   lift: '/motion-api/assets/18b4d245-6a9a-43e6-a894-75ccf77b559f/versions/11e9b3df-3bf9-4965-a877-ffc690ecef2f/media',
@@ -100,7 +100,7 @@ function getAudioContextCtor() {
   return g.AudioContext || g.webkitAudioContext || null;
 }
 
-export function createAudio() {
+export function createAudio({ library = false } = {}) {
   let ctx = null;
   let master = null;
   let sfxBus = null;
@@ -797,11 +797,11 @@ export function createAudio() {
     });
   }
 
-  // Tries each source in order (asset library, then the repo file); synthesis stays when none decodes.
-  function loadRecording(name, urls) {
+  // One source per sound (see RECORDED_URLS); synthesis stays when it does not decode.
+  function loadRecording(name, url) {
     try {
-      if (typeof fetch !== 'function' || !urls.length) return;
-      fetch(urls[0])
+      if (typeof fetch !== 'function') return;
+      fetch(url)
         .then(function (res) {
           if (!res || !res.ok) throw new Error('audio fetch ' + (res ? res.status : 'failed'));
           return res.arrayBuffer();
@@ -813,7 +813,6 @@ export function createAudio() {
           if (name === 'music') onMusicLoaded();
         })
         .catch(function (err) {
-          if (urls.length > 1) { loadRecording(name, urls.slice(1)); return; }
           try {
             if (typeof console !== 'undefined' && console.debug) {
               console.debug('Bluff Harbour audio: ' + name + ' falls back to synth (' + (err && err.message ? err.message : err) + ')');
@@ -827,7 +826,7 @@ export function createAudio() {
     if (recordingsStarted || !ctx) return;
     recordingsStarted = true;
     const names = Object.keys(RECORDED_URLS);
-    for (let i = 0; i < names.length; i++) loadRecording(names[i], [RECORDED_URLS[names[i]], recordedFile(names[i])]);
+    for (let i = 0; i < names.length; i++) loadRecording(names[i], library ? RECORDED_URLS[names[i]] : recordedFile(names[i]));
   }
 
   // ---------- graph ----------

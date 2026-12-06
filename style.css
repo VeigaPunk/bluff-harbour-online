@@ -332,6 +332,18 @@ button.stake.on { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); bo
 #app-link { position: absolute; left: 14px; bottom: 12px; animation: none; }
 #join-app { margin: -4px 0 4px; color: var(--teal); text-transform: none; letter-spacing: 0; font-size: 13px; }
 
+/* ---------- portrait touch screens ----------
+   The stage is landscape: held upright, a phone shows it a quarter of the screen high. A quiet line in the empty
+   letterbox just above the stage says so; it never covers the stage and goes while a field is being typed in. */
+#turn-hint { display: none; }
+@media (orientation: portrait) and (pointer: coarse) {
+  #turn-hint { display: flex; position: fixed; left: 16px; right: 16px; bottom: calc(50% + 28.125vw + 18px); margin: 0;
+    align-items: center; justify-content: center; gap: 10px; font: bold 13px/1.35 var(--body); color: var(--dim);
+    text-wrap: balance; pointer-events: none; }
+  #turn-hint svg { flex: none; width: 30px; height: 30px; fill: none; stroke: var(--brass); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  body:has(input:focus) #turn-hint { display: none; }
+}
+
 /* ---------- touch screens ----------
    A phone shows the 960x540 stage at about 0.72-0.76. Controls grow a little and every one gets a hit area of at least
    56 stage px (40 CSS px at that scale), through an invisible ::after where the drawn control stays smaller. */

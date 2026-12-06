@@ -1,10 +1,13 @@
 // Bluff Harbour soundtrack player: a dock beside the mute button and a drop-down panel.
-// createMusicPlayer({ mount, store, onState })
+// createMusicPlayer({ mount, store, onState, library })
 //   -> { unlock, setMuted, setScene, toggle, play, pause, next, prev, isPlaying }.
 // Two scenes, each with its own audio element and position: 'intro' loops the title theme,
 // 'table' runs the in-game playlist. Styled only by music.css (class prefix `mp-`).
 // Nothing plays before the browser allows it: a refused autoplay waits for the first click or key.
-import { intro, tracks } from './tracks.js';
+// One source per piece: `library` (the OpenGame workspace) plays each piece from its asset-library `url`; anywhere
+// else only the shipped files in assets-src/music/ exist, so pieces marked `shipped: false` are left out of the
+// panel and never requested. Without a title theme the title screen plays the playlist.
+import { intro, tracks as allTracks } from './tracks.js';
 
 // Outside repeat-one mode each piece loops round(DWELL / length) times (at least once) before the
 // playlist moves on, so the short pieces (about 30 s) hold the table for about a minute.
@@ -25,12 +28,15 @@ const svg = name => `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="fals
 const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const row = (t, cls, i) => `<li><button type="button" class="mp-item ${cls}"${i == null ? '' : ` data-i="${i}"`}><span class="mp-item-title">${t.title}</span><span class="mp-item-len">${clock(t.seconds)}</span></button></li>`;
 
-export function createMusicPlayer({ mount, store, onState }) {
+export function createMusicPlayer({ mount, store, onState, library = false }) {
+  const src = t => (library ? t.url : t.shipped === false ? '' : new URL('../assets-src/music/' + t.file, import.meta.url).href);
+  const tracks = allTracks.filter(src);
+  const hasIntro = !!src(intro);
   const deck = kind => {
     const el = new Audio();
     el.preload = 'auto';
     el.loop = kind === 'intro';
-    return { kind, el, loaded: -1, stage: 0, gen: 0, at: 0, gain: 1, timer: 0, audible: false };
+    return { kind, el, loaded: -1, gen: 0, at: 0, gain: 1, timer: 0, audible: false };
   };
   const decks = { intro: deck('intro'), table: deck('table') };
   const canPlayFile = f => { const t = TYPES[f.split('.').pop()]; return !!t && decks.table.el.canPlayType(t) !== ''; };
@@ -47,7 +53,7 @@ export function createMusicPlayer({ mount, store, onState }) {
   };
   // Tracks this browser cannot decode count as failed from the start.
   const failed = new Set(tracks.flatMap((t, i) => (canPlayFile(t.file) ? [] : [i])));
-  let introBad = !canPlayFile(intro.file);
+  let introBad = !hasIntro || !canPlayFile(intro.file);
   let scene = 'intro', active = introBad ? 'table' : 'intro';
   let want = false, passes = 0, armed = false, history = [], bag = [], lastSent = '', open = false, hiddenPause = false, seeking = false;
 
@@ -74,9 +80,9 @@ export function createMusicPlayer({ mount, store, onState }) {
   </div>
   <label class="mp-row mp-volume"><span>Volume</span><input type="range" class="mp-vol" min="0" max="100" step="1" aria-label="Music volume"></label>
   <div class="mp-lists">
-    <p class="mp-group" id="mp-g-intro">Title screen</p>
+${hasIntro ? `    <p class="mp-group" id="mp-g-intro">Title screen</p>
     <ul class="mp-list" aria-labelledby="mp-g-intro">${row(intro, 'mp-intro-item')}</ul>
-    <p class="mp-group" id="mp-g-table">At the table</p>
+` : ''}    <p class="mp-group" id="mp-g-table">At the table</p>
     <ul class="mp-list" aria-labelledby="mp-g-table">${tracks.map((t, i) => row(t, 'mp-track', i)).join('')}</ul>
   </div>
   <p class="mp-unavailable" hidden>This browser cannot play the soundtrack.</p>
@@ -132,21 +138,13 @@ export function createMusicPlayer({ mount, store, onState }) {
     if (d.audible) fade(d, 0, FADE_MS, () => d.el.pause());
     else { fade(d, 0, 0); d.el.pause(); }
   }
-  function source(d, i, stage) {
-    const t = listOf(d)[i];
-    return stage === 0 && t.url ? t.url : new URL('../assets-src/music/' + t.file, import.meta.url).href;
-  }
-  function setSrc(d, url) {
-    const g = ++d.gen, at = d.at;
-    d.audible = false;
-    d.el.src = url;
-    if (at > 0) d.el.addEventListener('loadedmetadata', () => { if (g === d.gen && at < d.el.duration - 0.5) d.el.currentTime = at; }, { once: true });
-  }
   function load(d, i, at = 0) {
     d.loaded = i; d.at = at;
-    d.stage = listOf(d)[i].url ? 0 : 1;
     if (d.kind === 'table') { st.index = i; st.t = 0; passes = 0; } else st.introT = 0;
-    setSrc(d, source(d, i, d.stage));
+    const g = ++d.gen;
+    d.audible = false;
+    d.el.src = src(listOf(d)[i]);
+    if (at > 0) d.el.addEventListener('loadedmetadata', () => { if (g === d.gen && at < d.el.duration - 0.5) d.el.currentTime = at; }, { once: true });
   }
   function playDeck(d) {
     const g = d.gen, p = d.el.play();
@@ -249,11 +247,6 @@ export function createMusicPlayer({ mount, store, onState }) {
     d.el.addEventListener('error', () => {
       if (d.loaded < 0 || !d.el.getAttribute('src')) return;
       const i = d.loaded;
-      if (d.stage === 0) { // hosted URL failed: try the repo file once
-        d.stage = 1; setSrc(d, source(d, i, 1));
-        if (want && D() === d) playDeck(d);
-        return;
-      }
       d.loaded = -1;
       if (d.kind === 'intro') { // no title theme: the intro scene falls back to the playlist
         introBad = true;
@@ -329,7 +322,7 @@ export function createMusicPlayer({ mount, store, onState }) {
     modeBtn.textContent = MODE_LABEL[st.mode];
     modeBtn.setAttribute('aria-label', `Playlist mode: ${MODE_LABEL[st.mode]}`);
     q('.mp-unavailable').hidden = available();
-    mark(introItem, active === 'intro', introBad, intro.title);
+    if (introItem) mark(introItem, active === 'intro', introBad, intro.title);
     items.forEach((b, i) => mark(b, active === 'table' && i === st.index, failed.has(i), tracks[i].title));
     paintTitle(); paintTime();
   }
@@ -353,7 +346,7 @@ export function createMusicPlayer({ mount, store, onState }) {
   openBtn.addEventListener('click', () => setOpen(!open));
   titleBox.addEventListener('click', () => setOpen(!open));
   // An explicit choice wins until the next scene change.
-  introItem.addEventListener('click', () => { switchTo('intro'); if (!playing()) start(); });
+  if (introItem) introItem.addEventListener('click', () => { switchTo('intro'); if (!playing()) start(); });
   items.forEach((b, i) => b.addEventListener('click', () => {
     const fromIntro = active !== 'table';
     active = 'table';

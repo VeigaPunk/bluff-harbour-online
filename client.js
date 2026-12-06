@@ -92,7 +92,10 @@ addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElemen
 
 // ---------- modules ----------
 const renderer = createRenderer(g);
-const audio = createAudio();
+// The OpenGame workspace serves the game under /api/games/<id>/play/ and its recordings from the asset library;
+// everywhere else (the public site, the apps' bundled copies) only the tracked files under assets-src/ exist.
+const inWorkspace = /\/api\/games\/[^/]+\/play\//.test(location.pathname);
+const audio = createAudio({ library: inWorkspace });
 const plates = new SeatPlates($('seats'));
 audio.setMuted(store.get('muted', false));
 const syncMute = () => { const m = audio.isMuted(); $('mute').classList.toggle('off', m); $('mute').setAttribute('aria-label', m ? 'Sound off' : 'Sound on'); };
@@ -100,7 +103,7 @@ syncMute();
 // The OST player is the table's music; the synthesized shanty only plays when the OST cannot.
 let tableMusic = false, ostAvailable = true;
 const ost = createMusicPlayer({
-  mount: $('music'), store,
+  mount: $('music'), store, library: inWorkspace,
   onState: s => { ostAvailable = s.available; audio.music(tableMusic && !ostAvailable); },
 });
 ost.setMuted(audio.isMuted());
@@ -583,11 +586,15 @@ function firstMove() {
   if (intro < 2) { intro = 2; store.set('intro', 2); }
   updateTips();
 }
+// The picker tip names the button as it reads: Bid when you open the bidding, Raise once a bid stands.
+const tipRaise = $('tip-pick').innerHTML;
+const tipOpen = 'Your move: choose how many and which face, then <b>Bid</b> to open the bidding. Stuck? Ask the Old Salt.';
 function updateTips() {
   const on = intro === 1 && !introOpen && screen === 'table' && !!view && view.you >= 0 && view.phase === 'bidding' && view.seats[view.you]?.count > 0;
   const mine = on && myTurn();
   $('tip-dice').hidden = !on || mine;
   $('tip-slate').hidden = !on || mine || !view.bid;
+  if (mine) $('tip-pick').innerHTML = view.bid ? tipRaise : tipOpen;
   $('tip-pick').hidden = !mine;
 }
 $('intro-go').addEventListener('click', () => { audio.sfx('click'); closeIntro(); });
@@ -682,9 +689,10 @@ function reviewLines() {
   shown.sort((a, b) => a.round - b.round);
   for (const d of shown) {
     const b = d.outcome.bid, n = d.outcome.count;
-    const what = d.type === 'bid' ? `your bid of ${bidText(b.qty, b.face)} was called, and there were ${n}.`
-      : d.type === 'exact' ? `you said spot on to ${bidText(b.qty, b.face)}, and there were ${n}.`
-      : `you called ${bidText(b.qty, b.face)} a lie, and there were ${n}.`;
+    const found = n === 1 ? 'there was 1' : n ? `there were ${n}` : 'there were none';
+    const what = d.type === 'bid' ? `your bid of ${bidText(b.qty, b.face)} was called, and ${found}.`
+      : d.type === 'exact' ? `you said spot on to ${bidText(b.qty, b.face)}, and ${found}.`
+      : `you called ${bidText(b.qty, b.face)} a lie, and ${found}.`;
     const salt = saltSays(d);
     lines.push(`Round ${d.round}: ${what}${salt ? ' ' + salt : ''}`);
   }
@@ -727,7 +735,8 @@ const canLobby = lobbySupported();
 const roomParam = new URLSearchParams(location.search).get('room');
 let joinCode = roomParam === null ? null : parseRoomCode(roomParam).code || null;
 let roomCode = null, roomNet = null, seenDeal = 0, clock = null, joinAttempt = 0, joinManual = false;
-// Links to the Android app's download page (app/ on the site): hidden inside the app and wherever the lobby entry is (Studio sandbox).
+// Links to the Android app's download page (app/ on the site): hidden inside the app, wherever the lobby entry is
+// (Studio sandbox) and in the OpenGame workspace, which does not carry app/.
 const inApp = !!globalThis.BluffHarbourHost, onAndroid = /Android/i.test(navigator.userAgent);
 const savedName = () => cleanName(store.get('name', ''), '');
 const lobbySettings = () => cleanSettings(store.get('lobby', null), cleanSettings(settings));
@@ -1003,7 +1012,7 @@ function showJoin(manual = false) {
   if (!canLobby) { showNotice('Lobbies need a browser tab', 'This page cannot open network connections here. Open the invite link directly in your browser to join the table.'); return; }
   setScreen('join');
   $('join-app').href = 'app/?room=' + encodeURIComponent(joinCode);
-  $('join-app').hidden = inApp || !onAndroid;
+  $('join-app').hidden = inApp || inWorkspace || !onAndroid;
   // Coming back to a table you sat at: rejoin with the saved seat straight away.
   const saved = store.get('room', null);
   if (saved && saved.code === joinCode && saved.secret && savedName()) joinLobby();
@@ -1013,7 +1022,7 @@ function showJoin(manual = false) {
 // ---------- menus ----------
 const gesture = () => audio.unlock();
 $('lobby-pair').hidden = !canLobby;
-$('app-link').hidden = inApp || !canLobby;
+$('app-link').hidden = inApp || inWorkspace || !canLobby;
 $('start').addEventListener('click', () => { gesture(); audio.sfx('click'); startTable(); if (intro < 1) openIntro(); });
 $('btn-lobby').addEventListener('click', () => { gesture(); audio.sfx('click'); createLobby(); });
 $('btn-join').addEventListener('click', () => { gesture(); audio.sfx('click'); showJoin(true); });
