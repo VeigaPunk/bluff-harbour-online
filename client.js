@@ -1238,6 +1238,7 @@ window.__omGame = {
 };
 
 // ---------- boot: short preloader, then the title (or the join screen for an invite link) ----------
+// Only Play waits for it: a menu button used meanwhile opens its screen, and the preloader then leaves that screen be.
 setScreen('title'); screen = 'loading'; stage.dataset.screen = 'title';
 $('start').disabled = true;
 const bootT = performance.now();
@@ -1245,7 +1246,9 @@ const bootT = performance.now();
   const p = Math.min(1, (performance.now() - bootT) / 450);
   $('preload-fill').style.width = (p * 100).toFixed(0) + '%';
   if (p < 1) return requestAnimationFrame(preload);
-  $('preload').classList.add('done'); $('start').disabled = false; screen = 'title'; $('start').focus({ preventScroll: true });
+  $('preload').classList.add('done'); $('start').disabled = false;
+  if (screen !== 'loading') return;
+  screen = 'title'; $('start').focus({ preventScroll: true });
   if (roomParam !== null) showJoin();
   else if (new URLSearchParams(location.search).has('autostart')) startTable();
 })();
