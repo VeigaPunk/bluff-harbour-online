@@ -190,3 +190,46 @@ Success; `dumpsys package`: versionName 1.1.1, versionCode 4, `firstInstallTime`
 - `node design/tests/android-lobby.mjs --apk bluff-harbour-1.1.1.apk` against the published site → 11 passed, 0 failed.
 - `tools/release-apk.sh --dry-run` → plan for `v1.1.1`, no refusal; the real run published `v1.1.1` with the single
   asset `bluff-harbour.apk`; the latest-download URL serves a file with the SHA-256 above.
+
+# Android app 1.1.2: release checks (2026-12-06)
+
+1.1.2 bundles `b47955b`: the table repaints its interface on every 10 Hz logic tick, and until now each repaint
+rewrote the HUD lines, the Bid/Raise label, Next round, the picker's hint and disabled/hidden flags and (since
+1.1.1) the first-turn tip, even when nothing had changed. Each is now written only when its value changes; the
+music dock's times only when the shown second changes. The page looks the same. The wrapper is unchanged apart from
+`versionName` 1.1.2 / `versionCode` 5. Same emulator (`medium_phone`, Android 16); lobbies used the real public
+PeerJS signalling server.
+
+## The repaint, measured
+
+A headless Chromium check with a MutationObserver on the tips, the HUD, the picker and Next round, a first visitor's
+first turn waiting with the tip shown (about 40 ticks), then 2 s of a reveal with Next round up:
+
+- before (`8f363cb`): 840 records in 4 s, 40 on the tip (one per tick), and the same on every watched element;
+- after (`b47955b`, local and on the published site): the tip written once when it appears, then 0 records on any
+  watched element while the turn waits and 0 on Next round during the reveal. The only writes left are the turn
+  clock's bar (`#clock-fill` transform, a value that changes every frame).
+
+`harness.mjs`, `room.mjs` (145/0) and `stakes.mjs` (322/0) give the same output as before the change;
+`first-session.mjs` passes at 960x540, 390x844 touch and 844x390 touch with 0 page errors and 0 failed requests,
+and in the OpenGame workspace path.
+
+## Build
+
+- `tools/build-apk.sh` twice from `main` (`2504154`) → the same SHA-256 both times:
+  `346403728808175a35fdd17cdd9415d233c051ceb3822524fe34b0a38fab6a6d`, 1538502 bytes, certificate SHA-256
+  `5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff` (the same key).
+- `apksigner verify --min-sdk-version 26` → verifies. `aapt2 dump badging` differs from 1.1.1 only in
+  `versionCode='5' versionName='1.1.2'`.
+- `assets/` = exactly the 26 git-tracked runtime files, each with the same git blob id as `main`.
+
+## Device
+
+- Install-and-launch smoke → PASS (no fatal exception, ANR or WebView console error in logcat).
+- Upgrade over 1.1.1 (lobby name "Droid" saved in 1.1.1, its first table already played): `adb install -r` →
+  Success; versionName 1.1.2, versionCode 5, `firstInstallTime` unchanged; Create lobby shows "Droid"; Play deals
+  without the first-table card. App data kept.
+- `node design/tests/android-lobby.mjs` against the published 1.1.2 site, with the `v1.1.1` release APK → 11 passed,
+  0 failed; with the 1.1.2 APK → 11 passed, 0 failed.
+- `tools/release-apk.sh --dry-run` → plan for `v1.1.2`, no refusal; the real run published `v1.1.2` with the single
+  asset `bluff-harbour.apk`; the latest-download URL serves a file with the SHA-256 above and the same certificate.
