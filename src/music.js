@@ -286,9 +286,11 @@ ${hasIntro ? `    <p class="mp-group" id="mp-g-intro">Title screen</p>
   }
 
   // ---------- painting ----------
+  // timeupdate fires about four times a second: the times are rewritten only when the shown second changes.
+  const setClock = (el, s) => { const c = clock(s); if (el.textContent !== c) el.textContent = c; };
   function paintTime() {
     const d = duration(), t = posOf(D());
-    elapsed.textContent = clock(t); total.textContent = clock(d);
+    setClock(elapsed, t); setClock(total, d);
     if (!seeking) seek.value = d > 0 ? Math.round((t / d) * 1000) : 0;
     seek.style.setProperty('--mp-fill', `${d > 0 ? Math.min(100, (t / d) * 100) : 0}%`);
   }

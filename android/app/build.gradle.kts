@@ -72,8 +72,8 @@ android {
         // runs the Play-updated Chromium WebView with ES modules, WebRTC data channels and WebViewAssetLoader.
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.1.1"
+        versionCode = 5
+        versionName = "1.1.2"
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
         manifestPlaceholders["publicHost"] = publicUri.host
         manifestPlaceholders["publicPath"] = publicPath

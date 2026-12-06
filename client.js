@@ -19,6 +19,14 @@ const STAKES = {
   veteran: { label: 'Veteran', note: 'Sharp, tight players. For when you win the Harbour table often.' },
 };
 const $ = id => document.getElementById(id);
+// The table repaints on every logic tick (10 Hz): write only what changed. Rewriting the same text or attribute still
+// replaces DOM nodes, and screen readers (and UI tests) see the controls come and go under them.
+const setText = (el, t) => { t = String(t); if (el.textContent !== t) el.textContent = t; };
+const setHidden = (el, h) => { if (el.hidden !== h) el.hidden = h; };
+const setDisabled = (el, d) => { if (el.disabled !== d) el.disabled = d; };
+// Markup is compared with what was last written (innerHTML reads back serialized, not as written).
+const written = new WeakMap();
+const setHTML = (el, html) => { if (written.get(el) !== html) { written.set(el, html); el.innerHTML = html; } };
 const stage = $('stage'), canvas = $('game'), g = canvas.getContext('2d');
 const RANKS = ['Harbour Master', 'First Mate', 'Bosun', 'Deckhand', 'Galley Hand', 'Landlubber'];
 const ORD = n => n + (n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th');
@@ -401,13 +409,13 @@ function onEvent(e, quiet, playout = false) {
 }
 
 function updateHud() {
-  $('hud-round').textContent = `Round ${view.round} \u00b7 ${view.totalDice} dice on the table`;
+  setText($('hud-round'), `Round ${view.round} \u00b7 ${view.totalDice} dice on the table`);
   const r = [view.rules.onesWild ? '<b>Ones wild</b> \u00b7 bid ones at half' : 'Ones not wild'];
   if (view.rules.exactCall) r.push('<b>Exact call</b>');
   const st = STAKES[view.rules.stakes];
   if (st && view.rules.stakes !== 'harbour') r.push(`<b>${st.label}</b> table`);
   if (view.you < 0) r.push('Watching: you are dealt in at the next table');
-  $('hud-rules').innerHTML = r.join(' \u00b7 ');
+  setHTML($('hud-rules'), r.join(' \u00b7 '));
 }
 
 // ---------- bid picker: only legal raises are selectable ----------
@@ -479,9 +487,9 @@ for (let f = 1; f <= 6; f++) {
 function updatePicker(prevPhase) {
   const alive = view.you >= 0 && view.seats[view.you].count > 0;
   const showPicker = screen === 'table' && alive && view.phase === 'bidding';
-  $('picker').hidden = !showPicker;
-  $('btn-continue').hidden = !(screen === 'table' && view.phase === 'reveal' && view.you >= 0);
-  $('btn-continue').innerHTML = alive ? 'Next round &rsaquo;' : 'Final tally &rsaquo;';
+  setHidden($('picker'), !showPicker);
+  setHidden($('btn-continue'), !(screen === 'table' && view.phase === 'reveal' && view.you >= 0));
+  setText($('btn-continue'), alive ? 'Next round \u203a' : 'Final tally \u203a');
   if (prevPhase !== 'bidding' && view.phase === 'bidding') resetPick();
   // Off-turn, the picker previews the smallest raise over the standing bid.
   if (showPicker) { if (!myTurn()) resetPick(); clampPick(); paintPicker(); }
@@ -489,19 +497,19 @@ function updatePicker(prevPhase) {
 function paintPicker() {
   const mine = myTurn();
   $('picker').classList.toggle('waiting', !mine);
-  $('qty-val').textContent = pick.qty;
-  faceBtns.forEach((b, i) => { const f = i + 1; b.disabled = !mine || !faceSelectable(f); b.classList.toggle('sel', f === pick.face); b.classList.toggle('wild', f === 1 && view.rules.onesWild); });
-  $('pk-hint').textContent = pickHint();
-  $('qty-down').disabled = !mine || pick.qty - 1 < minQty(pick.face);
-  $('qty-up').disabled = !mine || pick.qty + 1 > view.totalDice;
-  $('btn-bid').disabled = !mine || !legal(pick);
-  $('btn-bid').textContent = view.bid ? 'Raise' : 'Bid';
-  $('btn-call').disabled = !mine || !view.bid;
-  $('btn-exact').hidden = !view.rules.exactCall;
-  $('btn-exact').disabled = !mine || !view.bid;
-  $('btn-advice').disabled = !mine || !view.advice;
+  setText($('qty-val'), pick.qty);
+  faceBtns.forEach((b, i) => { const f = i + 1; setDisabled(b, !mine || !faceSelectable(f)); b.classList.toggle('sel', f === pick.face); b.classList.toggle('wild', f === 1 && view.rules.onesWild); });
+  setText($('pk-hint'), pickHint());
+  setDisabled($('qty-down'), !mine || pick.qty - 1 < minQty(pick.face));
+  setDisabled($('qty-up'), !mine || pick.qty + 1 > view.totalDice);
+  setDisabled($('btn-bid'), !mine || !legal(pick));
+  setText($('btn-bid'), view.bid ? 'Raise' : 'Bid');
+  setDisabled($('btn-call'), !mine || !view.bid);
+  setHidden($('btn-exact'), !view.rules.exactCall);
+  setDisabled($('btn-exact'), !mine || !view.bid);
+  setDisabled($('btn-advice'), !mine || !view.advice);
   $('btn-advice').classList.toggle('said', !!adviceShown);
-  $('btn-advice').textContent = adviceShown ? adviceLabel(adviceShown) : 'Ask the Old Salt';
+  setText($('btn-advice'), adviceShown ? adviceLabel(adviceShown) : 'Ask the Old Salt');
 }
 const adviceLabel = a => a.type === 'bid' ? `Old Salt: bid ${a.qty} ${faceWord(a.qty, a.face)}` : a.type === 'exact' ? 'Old Salt: spot on!' : 'Old Salt: call it!';
 function askAdvice() {
@@ -592,10 +600,10 @@ const tipOpen = 'Your move: choose how many and which face, then <b>Bid</b> to o
 function updateTips() {
   const on = intro === 1 && !introOpen && screen === 'table' && !!view && view.you >= 0 && view.phase === 'bidding' && view.seats[view.you]?.count > 0;
   const mine = on && myTurn();
-  $('tip-dice').hidden = !on || mine;
-  $('tip-slate').hidden = !on || mine || !view.bid;
-  if (mine) $('tip-pick').innerHTML = view.bid ? tipRaise : tipOpen;
-  $('tip-pick').hidden = !mine;
+  setHidden($('tip-dice'), !on || mine);
+  setHidden($('tip-slate'), !on || mine || !view.bid);
+  if (mine) setHTML($('tip-pick'), view.bid ? tipRaise : tipOpen);
+  setHidden($('tip-pick'), !mine);
 }
 $('intro-go').addEventListener('click', () => { audio.sfx('click'); closeIntro(); });
 
