@@ -103,3 +103,44 @@ This is what the web change below relies on.
   configuration includes its public TURN servers, which is what such networks would need; not exercised.
 - A full game to the final tally in the app (the record line); the record lives in the same storage as the sound
   setting, which persisted.
+
+# Android app 1.1.0: release checks (2026-12-06)
+
+The 1.1.0 app bundles the first-table card, table stakes, the why line and the decisions review; the native wrapper
+is unchanged apart from `versionName` 1.1.0 / `versionCode` 3. Same emulator (`medium_phone`, Android 16); lobbies
+used the real public PeerJS signalling server.
+
+## Build
+
+- `tools/build-apk.sh` twice from `main` → the same SHA-256 both times:
+  `99d61fc86152aab9b55e88a536a8080520607198ae9be227cabe5c3147ff05d7`, 1537026 bytes, certificate SHA-256
+  `5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff` (the same key as 1.0.0).
+- `apksigner verify --min-sdk-version 26` → verifies (v2 and v3 schemes). `aapt2 dump badging`:
+  `versionCode='3' versionName='1.1.0'`, minSdk 26, targetSdk 36; permissions unchanged from 1.0.0.
+- `assets/` = exactly the 26 git-tracked runtime files, each with the same git blob id as `main`.
+
+## Mixed versions at one table
+
+Before the site was published, the 1.0.0 APK (SHA-256 `15303f8e…a51d`, the `v1.0.0` release asset) against the
+1.1.0 web build served locally: `node design/tests/android-lobby.mjs --apk bluff-harbour-1.0.0.apk --site <local>`
+→ 11 passed, 0 failed. 1.0.0 app hosting, 1.1.0 browser as guest: the table started with both seats, the browser
+bid 2×6 and the app bid 1×6, each accepted (a1–a4). 1.1.0 browser hosting, 1.0.0 app as guest: joined by deep link
+and by typed code, the browser started the table, the app bid 1×6 by touch and the browser 2×6, each accepted by the
+browser's table (b1–b4, step b4 added in this release). No page errors.
+
+## Upgrade over 1.0.0
+
+With 1.0.0 installed and its lobby name saved, `adb install -r` of 1.1.0 → Success; `dumpsys package`: versionName
+1.1.0, `firstInstallTime` unchanged; Create lobby in 1.1.0 shows the name saved by 1.0.0 ("Droid"). App data kept.
+
+## 1.1.0 on the device
+
+- Install-and-launch smoke → PASS (launcher activity up, process alive after 12 s and after a tap, no fatal
+  exception, ANR or WebView console error in logcat); the tap opened the first-table card.
+- `node design/tests/android-lobby.mjs --apk bluff-harbour-1.1.0.apk` against the published site → 11 passed, 0 failed.
+- `node design/tests/android-audit.mjs --apk bluff-harbour-1.1.0.apk` against the published site → 12 passed, 1 failed:
+  `netloss` timed out in the desktop browser waiting for a room code from the signalling server, before any network
+  change on the device. `--only netloss` again → PASS: 12 s after Wi-Fi and data were cut the app showed
+  "Connection lost: This device went offline, so it left the table. …". Every other item as in 1.0.0.
+- `tools/release-apk.sh --dry-run` → plan for `v1.1.0`, no refusal; then the real run published `v1.1.0` with the
+  single asset `bluff-harbour.apk`. The latest-download URL serves a file with the SHA-256 above.
