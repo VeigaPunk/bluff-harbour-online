@@ -58,7 +58,7 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 #stage[data-screen="title"] #hud, #stage[data-screen="setup"] #hud, #stage[data-screen="howto"] #hud,
 #stage[data-screen="lobby"] #hud, #stage[data-screen="join"] #hud, #stage[data-screen="notice"] #hud { display: none; }
 #hud-round { font: bold 12px/1.35 var(--body); color: var(--brass-hi); text-shadow: 0 2px 0 var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#hud-rules { margin-top: 2px; font-size: 11px; line-height: 1.35; color: var(--dim); }
+#hud-rules { margin-top: 2px; font-size: 12px; line-height: 1.35; color: var(--dim); }
 #hud-rules b { color: var(--teal); font-weight: bold; }
 
 /* ---------- seat plates ---------- */
@@ -68,7 +68,7 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
   box-shadow: inset 0 0 0 1px rgba(199,154,74,.35), inset 0 2px 0 1px rgba(255,220,150,.06), 0 3px 0 rgba(0,0,0,.55), 0 8px 14px rgba(0,0,0,.3);
   transition: box-shadow .25s, background-color .25s, opacity .3s; white-space: nowrap; }
 .plate .nm { font: bold 13px var(--body); text-shadow: 0 1px 0 var(--ink); }
-.plate .tp { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+.plate .tp { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; }
 .plate .pips { display: flex; gap: 3px; justify-content: center; margin-top: 3px; }
 .plate .pip { width: 10px; height: 10px; border: 2px solid var(--ink); border-radius: 3px; background: var(--ivory); box-shadow: inset 0 -2px 0 #cfc3a6; transition: background-color .3s, border-color .3s; }
 .plate .pip.gone { background: transparent; border-color: #5b3d24; box-shadow: none; }
@@ -109,6 +109,45 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 #callout.good { box-shadow: inset 0 0 0 2px var(--teal), var(--panel-drop), 0 0 22px rgba(111,214,196,.3); color: #d8fff7; }
 @keyframes pop { from { transform: translateX(-50%) scale(.5); opacity: 0; } }
 
+/* ---------- the reveal's why line: what was bid, what the cups held, who pays, and the Old Salt's view ----------
+   Narrow enough to stay between the side seats' dice at six seats, and under the seat plates (a plate's speech
+   bubble stays readable where they meet). */
+#why { position: absolute; z-index: -1; left: 50%; top: 350px; transform: translateX(-50%); width: max-content; max-width: 310px; padding: 6px 12px 7px;
+  border: 3px solid var(--ink); border-radius: var(--r); background: rgba(20,12,8,.92); box-shadow: inset 0 0 0 1px rgba(199,154,74,.45), var(--panel-drop);
+  font: 13px/1.45 var(--body); color: var(--parch); text-align: center; text-wrap: balance; pointer-events: none; animation: whyrise .25s var(--ease-out); }
+@keyframes whyrise { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+/* ---------- first table: card and tips ---------- */
+.intro { position: absolute; left: 24px; top: 92px; width: 520px; z-index: 4; padding: 12px 18px 16px; border: 3px solid var(--ink); border-radius: var(--r-lg);
+  background: rgba(30,19,12,.97); box-shadow: var(--panel-edge), var(--panel-drop), 0 18px 40px rgba(0,0,0,.45); text-align: left; animation: rise .3s var(--ease-out); }
+.intro h2 { margin: 0 0 4px; font: bold 30px var(--display); letter-spacing: 1px; color: var(--brass-hi); text-shadow: 3px 3px 0 var(--ink); }
+.intro ol { margin: 4px 0 12px; padding-left: 22px; font-size: 14px; line-height: 1.45; }
+.intro li + li { margin-top: 6px; }
+.intro li::marker { color: var(--brass-hi); font-weight: bold; }
+.intro b { color: var(--brass-hi); }
+.intro-row, .stakes-row { display: flex; align-items: center; gap: 10px; }
+.intro-k { font: bold 12px var(--body); letter-spacing: 1px; text-transform: uppercase; color: var(--dim); }
+.stakes { display: flex; gap: 6px; }
+button.stake { padding: 5px 12px; font-size: 13px; background: rgba(42,26,18,.92); border-color: #5b3d24; box-shadow: 0 3px 0 #120b07; }
+button.stake.on { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); border-color: var(--ink); color: var(--ink); text-shadow: 0 1px 0 rgba(255,240,200,.45); }
+.stakes-note { margin: 7px 0 12px; min-height: 18px; font-size: 12px; color: var(--dim); }
+#intro-go { padding: 8px 24px; font-size: 16px; }
+.stakes-row { margin: 0 0 10px; }
+.stakes-row .stakes-note { margin: 0; text-align: left; width: 330px; }
+/* Tips point at the thing they name and never take a tap. */
+.tip { position: absolute; z-index: 3; transform: translate(-50%, -100%); width: max-content; max-width: 300px; padding: 5px 10px; border: 2px solid var(--ink); border-radius: var(--r);
+  background: var(--parch); color: var(--ink); font: bold 12px/1.35 var(--body); text-align: center; pointer-events: none; box-shadow: 0 3px 0 rgba(0,0,0,.45);
+  animation: tipbob 1.8s ease-in-out infinite; }
+.tip::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -7px; border: 7px solid transparent; border-top-color: var(--ink); }
+.tip b { color: #8a2a1c; }
+#tip-dice { left: 480px; top: 448px; }
+#tip-slate { left: 480px; top: 200px; }
+#tip-pick { left: auto; top: auto; right: calc(var(--pk-w) + 30px); bottom: 84px; transform: none; max-width: 230px; text-align: left; animation-name: tipnudge; }
+#tip-pick::after { left: 100%; top: 50%; margin: -7px 0 0; border-top-color: transparent; border-left-color: var(--ink); }
+@keyframes tipbob { 50% { transform: translate(-50%, calc(-100% - 4px)); } }
+@keyframes tipnudge { 50% { transform: translateX(4px); } }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 /* ---------- bid picker ---------- */
 #picker { position: absolute; right: 10px; bottom: 10px; width: var(--pk-w); padding: 5px 9px 6px; border: 3px solid var(--ink); border-radius: var(--r-lg);
   background: var(--panel); box-shadow: var(--panel-edge), var(--panel-drop); transition: opacity .2s, transform .2s var(--ease-out);
@@ -133,14 +172,14 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 #faces button.wild.sel { background: var(--teal); box-shadow: 0 0 0 3px var(--teal), var(--drop); }
 #faces button.wild.sel .df i { background: #2f8f80; }
 /* Contract hook: one short line of rule help between the faces and the actions. */
-#pk-hint { display: block; min-height: 13px; margin-top: 4px; padding: 0; font: italic 11px/1.2 var(--body); color: rgba(241,227,196,.72);
+#pk-hint { display: block; min-height: 15px; margin-top: 4px; padding: 0; font: 12px/1.25 var(--body); color: rgba(241,227,196,.8);
   text-align: center; white-space: normal; text-wrap: balance; }
 #pk-hint:empty { display: none; }
 #pk-hint b { color: var(--teal); font-style: normal; }
 #pk-hint + .pk-row { margin-top: 5px; }
 .pk-acts button { flex: 1; padding: 6px 2px; font-size: 13px; }
 .pk-foot { justify-content: space-between; }
-#btn-advice { font-size: 11px; padding: 4px 7px; }
+#btn-advice { font-size: 12px; padding: 4px 7px; }
 #btn-advice.said { color: var(--brass-hi); }
 #clock { flex: 1; height: 10px; border: 2px solid var(--ink); border-radius: 5px; background: #120b07; overflow: hidden; box-shadow: inset 0 2px 0 rgba(0,0,0,.4); }
 #clock-fill { height: 100%; width: 100%; background: linear-gradient(#e2b864, var(--brass)); transform-origin: 0 50%; }
@@ -189,14 +228,14 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 #howto b { color: var(--brass-hi); }
 #howto .sub { max-width: 820px; }
 #howto .sub b { color: var(--teal); }
-.keys { margin: 0 0 4px; max-width: 820px; font-size: 11px; color: var(--dim); opacity: .85; text-wrap: balance; }
+.keys { margin: 0 0 4px; max-width: 820px; font-size: 12px; color: var(--dim); opacity: .85; text-wrap: balance; }
 
 #setup-bots { display: grid; grid-template-columns: repeat(5, 150px); gap: 8px; margin: 6px 0 10px; }
 .botcard { padding: 8px 6px; border: 3px solid var(--ink); border-radius: var(--r); background: rgba(42,26,18,.92); text-align: center; cursor: pointer;
   box-shadow: 0 3px 0 rgba(0,0,0,.5), inset 0 0 0 1px rgba(199,154,74,.25); font: inherit; color: inherit; text-shadow: none; }
 .botcard .nm { font: bold 13px var(--body); }
 .botcard .tp { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--brass); }
-.botcard .ds { font-size: 11px; line-height: 1.3; color: var(--dim); margin-top: 3px; min-height: 29px; }
+.botcard .ds { font-size: 12px; line-height: 1.3; color: var(--dim); margin-top: 3px; min-height: 31px; }
 .botcard.on { background: rgba(92,58,24,.96); box-shadow: 0 0 0 3px var(--brass-hi), 0 3px 0 rgba(0,0,0,.5); }
 .botcard:not(.on) { opacity: .55; }
 @media (hover: hover) { .botcard:not(.on):hover { opacity: .85; } }
@@ -211,7 +250,7 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 .toggle:has(input:focus-visible) { outline: 3px solid var(--brass-hi); outline-offset: 2px; }
 .toggle input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--teal); grid-row: span 2; }
 .toggle span { font: bold 14px var(--body); }
-.toggle small { color: var(--dim); font-size: 11px; line-height: 1.35; }
+.toggle small { color: var(--dim); font-size: 12px; line-height: 1.35; }
 
 #result { background: radial-gradient(ellipse at 50% 40%, rgba(20,12,8,.6), rgba(8,5,4,.94) 70%); }
 #medal { width: 96px; height: 96px; margin-bottom: 8px; border: 4px solid var(--ink); border-radius: 50%; display: grid; place-items: center;
@@ -222,6 +261,11 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 /* Upright bold: the mono set has no bold italic. */
 .rank { font: bold 20px var(--body); color: var(--parch); margin: 0; }
 #res-detail { margin-top: 8px; }
+/* Decisions review: one summary line, then up to two challenges that cost a die. */
+.review { max-width: 700px; margin: 0 0 4px; padding: 7px 14px 8px; list-style: none; border: 2px solid var(--ink); border-radius: var(--r);
+  background: rgba(30,19,12,.75); box-shadow: inset 0 0 0 1px rgba(199,154,74,.35); font-size: 12px; line-height: 1.45; color: var(--dim); text-align: left; }
+.review li:first-child { color: var(--parch); font-weight: bold; }
+.review li + li { margin-top: 3px; }
 #res-wait { margin: 0; align-self: center; }
 
 /* ---------- lobby, join, notice ---------- */
@@ -325,6 +369,14 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
   .pk-foot { gap: 10px; }
   #btn-advice { min-height: 40px; padding: 4px 10px; font-size: 12px; }
   #btn-advice::after { inset: -11px -8px; }
+  /* Rule text the player reads mid-turn grows a step on a phone (the picker is wider there). */
+  #picker #pk-hint { font-size: 13px; }
+  .plate .tp { font-size: 12px; }
+  .review { font-size: 14px; }
+  button.stake { min-height: 44px; padding: 5px 14px; }
+  button.stake::after { inset: -6px -3px; }
+  #intro-go { min-height: 48px; }
+  #intro-go::after { inset: -9px -10px; }
 
   /* Fields: a label sits flush on its field, so a tap on either focuses it. */
   .screen input[type=text] { min-height: 44px; font-size: 15px; }

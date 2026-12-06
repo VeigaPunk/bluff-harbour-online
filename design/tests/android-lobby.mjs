@@ -8,7 +8,7 @@
 //   --site    the web build the desktop Chromium player uses. Default: the public site
 //             https://veigapunk.github.io/bluff-harbour-online/ . A local static server of a checkout works too,
 //             for example `python3 -m http.server 8411` in the checkout root and --site http://localhost:8411/ .
-//   --out     directory for the screenshots (default: a new /tmp/bh-android-lobby-<time>/); printed at the start.
+//   --out     directory for the screenshots (default: a new bh-android-lobby-<time>/ in $TMPDIR or /tmp); printed at the start.
 //   --serial  adb device serial when more than one is attached (default: $ANDROID_SERIAL or the only device).
 //
 // Needs: adb (on PATH or under $ANDROID_HOME/platform-tools, default ~/Android/Sdk), Node with the `playwright`
@@ -23,7 +23,8 @@
 //      the invite; the app's lobby lists the guest; the app starts the table; the app bids by touch and the
 //      browser bids, each accepted by the host's table.
 //   b. Chromium hosts; the app joins by bluffharbour://join?room=CODE from a cold start and is listed in the
-//      host's lobby; the app leaves, then joins again by typing the code in the Join lobby field.
+//      host's lobby; the app leaves, then joins again by typing the code in the Join lobby field; Chromium starts
+//      the table and the app bids by touch and the browser bids, each accepted by the browser's table.
 //   c. the app's Share button opens Android's share sheet whose text contains the invite link.
 // Each step prints PASS or FAIL; the exit code is 0 only when every step passed.
 
@@ -31,7 +32,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 
 const PKG = 'io.github.veigapunk.bluffharbour';
 const ACTIVITY = `${PKG}/.MainActivity`;
@@ -56,7 +57,7 @@ function usage(msg) {
 if (!args.apk) usage('--apk is required');
 if (!existsSync(args.apk)) usage(`no APK at ${args.apk}`);
 const site = new URL(args.site || PUBLIC_SITE).href;
-const out = args.out || `/tmp/bh-android-lobby-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+const out = args.out || join(tmpdir(), `bh-android-lobby-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 mkdirSync(out, { recursive: true });
 
 // ---------- adb ----------
@@ -336,6 +337,51 @@ try {
     await hostLists();
     appShot('b3-app-lobby');
     await hostPage.screenshot({ path: join(out, 'b3-browser-lobby.png') });
+  });
+
+  await step('b4 Chromium starts the table; one bid each way, accepted by the browser\'s table', async () => {
+    if (!hostCode) throw new Error('no room from b1');
+    // Two people, no computer players, as in a3.
+    for (let i = 0; i < 8; i++) {
+      const val = await hostPage.locator('#bots-val').innerText();
+      if (/^0 computer/.test(val) || await hostPage.locator('#bots-down').isDisabled()) break;
+      await hostPage.click('#bots-down');
+      await sleep(300);
+    }
+    await hostPage.click('#lobby-start');
+    let s = await waitPage(hostPage, 'the table', x => x.screen === 'table' && x.view && x.view.seats.length === 2, 30000);
+    await waitApp('the table', nodes => byId(nodes, 'hud-round'), 30000);
+    const me = s.view.you, app = s.view.seats.findIndex(x => x.name === APP_NAME);
+    if (app < 0) throw new Error(`seats: ${s.view.seats.map(x => x.name).join(', ')}`);
+    appShot('b4-app-table');
+    let appBid = false, webBid = false;
+    const end = Date.now() + 120000;
+    while (!(appBid && webBid) && Date.now() < end) {
+      s = await pageState(hostPage);
+      const v = s.view;
+      if (s.screen !== 'table' || !v) throw new Error(`browser left the table (${s.screen})`);
+      if (v.phase === 'bidding' && v.turn === app && !appBid) {
+        const before = v.history.length;
+        const bid = await waitApp('the app\'s Bid button', nodes => { const b = byId(nodes, 'btn-bid'); return b && b.enabled ? b : null; }, 20000);
+        sh(`input tap ${bid.x} ${bid.y}`);
+        s = await waitPage(hostPage, 'the app\'s bid on the browser\'s table', x => x.view && x.view.history.length > before && x.view.history[x.view.history.length - 1].seat === app, 10000);
+        const h = s.view.history[s.view.history.length - 1];
+        console.log(`      app bid ${h.qty}×${h.face}`);
+        appBid = true;
+      } else if (v.phase === 'bidding' && v.turn === me && !webBid) {
+        const before = v.history.length;
+        await hostPage.waitForSelector('#btn-bid:not([disabled])', { state: 'visible', timeout: 10000 });
+        await hostPage.click('#btn-bid');
+        s = await waitPage(hostPage, 'the browser\'s bid', x => x.view && x.view.history.length > before && x.view.history[x.view.history.length - 1].seat === me, 10000);
+        const h = s.view.history[s.view.history.length - 1];
+        await waitApp('the browser\'s bid on the app\'s screen', nodes => nodes.some(n => n.text.includes(`${h.qty}`)), 10000);
+        console.log(`      browser bid ${h.qty}×${h.face}`);
+        webBid = true;
+      } else await sleep(500);
+    }
+    if (!(appBid && webBid)) throw new Error(`moves: app ${appBid}, browser ${webBid}`);
+    appShot('b4-app-after-bids');
+    await hostPage.screenshot({ path: join(out, 'b4-browser-after-bids.png') });
   });
 
   await step('no page errors in the browser', async () => {

@@ -2,15 +2,22 @@
 // One session interface drives the table: solo (rules run here from logic.js), host (rules run here, guests play
 // over the network through src/room.js) or guest (views arrive from the host). The interface only ever reads a view.
 import * as L from './logic.js';
-import { createRenderer } from './src/render.js';
+import { createRenderer, revealSchedule, liftCount } from './src/render.js';
 import { createAudio } from './src/audio.js';
 import { SeatPlates, dieFace, TEMPER_LABEL } from './src/ui.js';
 import { createMusicPlayer } from './src/music.js';
 import { createHost, createGuest, cleanName, cleanSettings, botsFor, parseRoomCode, MAX_HUMANS } from './src/room.js';
+import { seatPositions } from './src/layout.js';
 import { lobbySupported, hostRoom, joinRoom, inviteLink, failureText } from './src/net.js';
 
 const SLUG = 'bluff-harbour', KEY = k => `arcade.${SLUG}.${k}`;
 const SELF = 'you';
+// Table stakes (opt-in; Harbour is the default table): how sharp the computer players are (logic.js config.stakes).
+const STAKES = {
+  greenhorn: { label: 'Greenhorn', note: 'Loose players who call late. A good table to learn on.' },
+  harbour: { label: 'Harbour', note: 'The house table: they play the odds and read your bids.' },
+  veteran: { label: 'Veteran', note: 'Sharp, tight players. For when you win the Harbour table often.' },
+};
 const $ = id => document.getElementById(id);
 const stage = $('stage'), canvas = $('game'), g = canvas.getContext('2d');
 const RANKS = ['Harbour Master', 'First Mate', 'Bosun', 'Deckhand', 'Galley Hand', 'Landlubber'];
@@ -26,8 +33,9 @@ const store = {
 const SETTINGS_VERSION = 2;
 const settings = (() => {
   const saved = store.get('settings', {}) || {};
-  const s = Object.assign({ bots: 3, onesWild: true, exactCall: false }, saved);
+  const s = Object.assign({ bots: 3, onesWild: true, exactCall: false, stakes: 'harbour' }, saved);
   if (!(saved.v >= SETTINGS_VERSION)) { s.onesWild = true; s.v = SETTINGS_VERSION; if (Object.keys(saved).length) store.set('settings', s); }
+  if (!Object.hasOwn(STAKES, s.stakes)) s.stakes = 'harbour';
   return s;
 })();
 const record = Object.assign({ games: 0, wins: 0, bestPlace: 0, streak: 0, bestStreak: 0 }, store.get('record', {}));
@@ -101,6 +109,13 @@ ost.setMuted(audio.isMuted());
 let state = null, view = null, lastEventId = 0, screen = 'loading', resultTimer = 0, sawOver = false;
 let pick = { qty: 1, face: 2 }, adviceShown = null, lastClockSec = -1;
 let tally = { calls: 0, callsRight: 0, bids: 0, caught: 0 };
+// Every move you made this table, with the Old Salt's move at that same decision (view.advice), for the reveal's
+// why line and the result screen's review. turnInfo holds the advice while it is your turn.
+let decisions = [], turnInfo = null;
+// A guest's own move between sending it and the host's view showing it (the picker waits, the plate already speaks).
+let pending = null;
+// First table: 0 never dealt in, 1 the card was read (tips show until your first move), 2 the lesson is done.
+let intro = Number(store.get('intro', 0)) || 0, introOpen = false;
 
 const SCREENS = ['title', 'setup', 'howto', 'result', 'lobby', 'join', 'notice'];
 function setScreen(name) {
@@ -109,7 +124,8 @@ function setScreen(name) {
   for (const id of SCREENS) $(id).hidden = id !== name;
   const table = name === 'table' || name === 'result';
   $('seats').hidden = !table;
-  if (!table) { $('picker').hidden = true; $('btn-continue').hidden = true; $('callout').hidden = true; }
+  if (!table) { $('picker').hidden = true; $('btn-continue').hidden = true; $('callout').hidden = true; $('why').hidden = true; closeIntro(false); }
+  updateTips();
   if (name === 'title') showRecord($('title-record'));
 }
 
@@ -139,15 +155,17 @@ function startTable() {
   leaveRoom();
   ctx.random = mulberry(freshSeed()); ctx.tick = 0; ctx.now = 0;
   state = L.setup(ctx, [SELF]);
-  const action = { type: 'newTable', bots: settings.bots, onesWild: settings.onesWild, exactCall: settings.exactCall };
+  const action = { type: 'newTable', bots: settings.bots, onesWild: settings.onesWild, exactCall: settings.exactCall, stakes: settings.stakes };
   if (L.validateAction(state, SELF, action, ctx)) state = L.applyAction(state, SELF, action, ctx);
   ctx.tick = state.tick || 0;
   enterTable();
 }
 // Shared by every session: a freshly dealt table (only the newest round's events animate).
 function enterTable() {
-  clearTimeout(resultTimer); sawOver = false;
+  clearTimeout(resultTimer); sawOver = false; clearCues(); clearPending();
   tally = { calls: 0, callsRight: 0, bids: 0, caught: 0 };
+  decisions = []; turnInfo = null;
+  $('why').hidden = true;
   live.prev = null;
   view = session.view();
   if (!view) return;
@@ -172,6 +190,8 @@ function logicTick() {
 
 // ---------- view → interface ----------
 const seatName = i => (i === view.you ? 'You' : view.seats[i]?.name ?? '?');
+// A seat's voice comes from its side of the table (your own seat sits in the middle).
+const seatPan = i => { const p = seatPositions(view.seats.length, Math.max(0, view.you))[i]; return p ? ((p.x - 480) / 480) * 0.8 : 0; };
 function callout(text, cls = '', ms = 1800) {
   const c = $('callout');
   c.className = cls; c.textContent = text; c.hidden = false;
@@ -195,19 +215,102 @@ function refresh() {
   fresh.forEach((e, i) => {
     const skip = playout ? e.kind !== 'over' : i < quiet;
     if (!skip) renderer.onEvent(e, view);
-    onEvent(e, skip);
+    onEvent(e, skip, playout);
   });
   updateHud();
+  if (pending && (view.phase !== 'bidding' || view.turn !== view.you || view.round !== pending.round || view.history.length !== pending.hist)) clearPending();
   updatePicker(prevPhase);
+  if (myTurn() && view.advice) turnInfo = { round: view.round, bid: view.bid, advice: view.advice };
+  updateTips();
   if (view.phase === 'over' && !sawOver) { sawOver = true; scheduleResult(); }
 }
 
-// Mirrors the renderer's sequence: cups lift 120 ms apart, then matching dice light up one by one.
-const tallyStart = () => Math.max(0, view.seats.length - 1) * 120 + 340;
-const tallyStep = m => Math.min(180, 1500 / Math.max(1, m));
+// The renderer's reveal timeline (src/render.js revealSchedule): cups lift one after another after the call's held
+// beat, then matching dice light up one by one. Sounds are scheduled from the same numbers so each lands on its frame.
+function revealPlan() { const r = view.reveal; return revealSchedule(liftCount(view.seats), r?.count ?? 0, r?.kind); }
 function revealDelay() {
-  const m = view.reveal?.count ?? 0;
-  return tallyStart() + m * tallyStep(m) + 200;
+  const p = revealPlan(), m = view.reveal?.count ?? 0;
+  return p.tallyStart + m * p.step + 200;
+}
+
+// Reveal cues: timers that a skip can bring forward (the count, the lost die, the knock-out) or drop (tally plinks).
+const cues = [];
+function cue(phase, ms, fn) {
+  const c = { phase, fn, id: 0 };
+  c.id = setTimeout(() => { const i = cues.indexOf(c); if (i >= 0) cues.splice(i, 1); fn(); }, ms);
+  cues.push(c);
+}
+function clearCues() { for (const c of cues) clearTimeout(c.id); cues.length = 0; }
+// One tap, Space or the Next button during the count: everything still to come happens at once, in order.
+function skipReveal() {
+  const r = renderer.skipReveal();
+  if (!r) return false;
+  const due = cues.splice(0);
+  let plinks = 0;
+  for (const c of due) {
+    clearTimeout(c.id);
+    if (c.phase === 'tally') { plinks++; continue; }
+    cue(c.phase, c.phase === 'verdict' ? r.settled : c.phase === 'lose' ? r.flies : r.flies + 500, c.fn);
+  }
+  if (plinks) audio.sfx('tally');
+  return true;
+}
+
+// Phones that can vibrate get a short pulse when the table turns against you (not inside the Android app, whose
+// wrapper does not hold the vibrate permission).
+const canBuzz = !globalThis.BluffHarbourHost && typeof navigator.vibrate === 'function';
+function buzz(pattern) { if (canBuzz && !audio.isMuted()) { try { navigator.vibrate(pattern); } catch { /* not allowed yet */ } } }
+
+// Your moves, each with the Old Salt's move at that decision; challenges fill in how they ended.
+function logDecision(e, me) {
+  if ((e.kind === 'bid' || e.kind === 'call' || e.kind === 'exact' || e.kind === 'timeout') && e.seat === me) {
+    const t = turnInfo && turnInfo.round === view.round ? turnInfo : null;
+    decisions.push({ round: view.round, type: e.kind, qty: e.qty, face: e.face, standing: t?.bid ?? null, advice: t?.advice ?? null, outcome: null });
+    turnInfo = null;
+    if (e.kind !== 'timeout') firstMove();
+  } else if (e.kind === 'lift') {
+    const r = view.reveal;
+    if (!r || !r.bid) return;
+    if (r.caller === me) {
+      const d = decisions.findLast(x => x.type === r.kind && x.round === view.round);
+      if (d) d.outcome = { won: r.kind === 'exact' ? e.correct : !e.correct, count: e.count, bid: r.bid };
+    } else if (r.bidder === me && r.kind === 'call') {
+      const d = decisions.findLast(x => x.type === 'bid' && x.round === view.round && x.qty === r.bid.qty && x.face === r.bid.face);
+      if (d) d.outcome = { won: e.correct, count: e.count, bid: r.bid, by: r.caller };
+    }
+  }
+}
+const agrees = d => !!d.advice && d.advice.type === d.type;
+const bidText = (q, f) => `${q} ${faceWord(q, f)}`;
+const saltMove = a => (a.type === 'bid' ? `bid ${bidText(a.qty, a.face)}` : a.type === 'exact' ? 'said spot on' : 'called it a lie');
+// What the Old Salt made of your move, for a challenge you were part of.
+function saltSays(d) {
+  if (!d || !d.advice) return '';
+  const a = d.advice;
+  if (d.type === 'bid' && a.type === 'bid' && a.qty === d.qty && a.face === d.face) return 'That was the Old Salt\u2019s bid too.';
+  if (agrees(d) && d.type !== 'bid') return 'The Old Salt would have done the same.';
+  return `The Old Salt would have ${saltMove(a)}${d.type === 'bid' && a.type !== 'bid' ? ' instead' : ''}.`;
+}
+// The why line under the reveal's verdict: what was bid, what the cups held (wild ones apart), who pays.
+function whyLine(e) {
+  const r = view.reveal, me = view.you;
+  if (!r || !r.bid) return '';
+  const f = r.bid.face, q = r.bid.qty, wild = view.rules.onesWild && f !== 1;
+  let nat = 0, w = 0;
+  for (const s of view.seats) for (const d of s.dice || []) { if (d === f) nat++; else if (wild && d === 1) w++; }
+  const found = `${nat} ${faceWord(nat, f)}${w ? ` + ${w} wild one${w === 1 ? '' : 's'}` : ''}`;
+  const head = r.kind === 'exact' ? `Spot on needed exactly ${bidText(q, f)}.` : `Bid: ${bidText(q, f)}.`;
+  const pays = r.kind === 'exact' && e.correct ? `Everyone else loses a die.`
+    : r.losers.length === 1 ? (r.losers[0] === me ? 'You lose a die.' : `${seatName(r.losers[0])} loses a die.`) : '';
+  let salt = '';
+  if (me >= 0 && r.caller === me) salt = saltSays(decisions.findLast(x => x.type === r.kind && x.round === view.round));
+  else if (me >= 0 && r.bidder === me && r.kind === 'call') salt = saltSays(decisions.findLast(x => x.type === 'bid' && x.round === view.round));
+  return `${head} Found ${found}. ${pays}${salt ? ' ' + salt : ''}`;
+}
+function showWhy(text) {
+  const el = $('why');
+  el.textContent = text; el.hidden = !text;
+  el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
 }
 
 // Live monitor of the table actually being played (reported by runSelfTests).
@@ -221,49 +324,53 @@ function monitor(v) {
   live.prev = { round: v.round, bid: v.bid, totalDice: v.totalDice };
 }
 
-function onEvent(e, quiet) {
+function onEvent(e, quiet, playout = false) {
   if (e.kind === 'lift' || e.kind === 'timeout') live.challenges++;
+  // The bots' play-out after you are knocked out is not yours (its view keeps the reveal that knocked you out).
+  if (view.you >= 0 && !playout) logDecision(e, view.you);
   if (quiet) return;
   const me = view.you;
   switch (e.kind) {
     case 'round':
-      plates.hushAll(); adviceShown = null; audio.setIntensity(0); audio.sfx('rattle');
+      plates.hushAll(); adviceShown = null; audio.setIntensity(0); audio.sfx('rattle'); $('why').hidden = true;
       if (e.round > 1 || view.round === 1) callout(e.round === 1 ? 'The dice are cast' : `Round ${e.round}`, '', 1000);
       resetPick();
       break;
     case 'turn':
-      if (e.seat === me) { audio.sfx('turn'); resetPick(); }
+      if (e.seat === me) { audio.sfx('turn'); resetPick(); announceTurn(); }
       break;
     case 'bid':
       plates.say(e.seat, [`${e.qty} \u00d7 `, dieFace(e.face)], '', 0);
-      audio.sfx('bid');
+      audio.sfx('bid', seatPan(e.seat));
       if (e.seat === me) tally.bids++;
       break;
     case 'call':
       plates.hushAll();
       plates.say(e.seat, 'Liar!', 'liar', 2600);
-      audio.sfx('call');
+      audio.sfx('call', seatPan(e.seat));
       callout(`${seatName(e.seat)} ${e.seat === me ? 'call' : 'calls'} ${e.target === me ? 'you' : seatName(e.target)} a liar!`, 'red', 1500);
+      if (e.target === me) buzz(20);
       if (e.seat === me) tally.calls++;
       break;
     case 'exact':
       plates.hushAll();
       plates.say(e.seat, 'Spot on!', 'spot', 2600);
-      audio.sfx('exact');
+      audio.sfx('exact', seatPan(e.seat));
       callout(`${seatName(e.seat)} ${e.seat === me ? 'say' : 'says'} it's spot on!`, 'good', 1500);
       if (e.seat === me) tally.calls++;
       break;
     case 'lift': {
       audio.sfx('lift'); audio.setIntensity(1);
-      const d0 = tallyStart(), step = tallyStep(e.count);
-      for (let k = 0; k < e.count; k++) setTimeout(() => audio.sfx('tally'), d0 + k * step);
-      if (e.count === 0) setTimeout(() => audio.sfx('tallyMiss'), d0);
-      const r = view.reveal;
-      setTimeout(() => {
+      const p = revealPlan();
+      for (let k = 0; k < e.count; k++) cue('tally', p.tallyStart + k * p.step, () => audio.sfx('tally'));
+      if (e.count === 0) cue('tally', p.tallyStart, () => audio.sfx('tallyMiss'));
+      const r = view.reveal, why = whyLine(e);
+      cue('verdict', revealDelay(), () => {
         if (screen !== 'table') return;
-        if (e.kind === 'lift' && r?.kind === 'exact') callout(e.correct ? `Exactly ${e.count}! Spot on!` : `${e.count}, not ${e.qty}. Missed!`, e.correct ? 'good' : 'red', 2200);
+        if (r?.kind === 'exact') callout(e.correct ? `Exactly ${e.count}! Spot on!` : `${e.count}, not ${e.qty}. Missed!`, e.correct ? 'good' : 'red', 2200);
         else callout(e.correct ? `${e.count} found. The bid holds!` : `Only ${e.count}. A bluff!`, e.correct ? 'good' : 'red', 2200);
-      }, revealDelay());
+        showWhy(why);
+      });
       if (r && r.caller === me) {
         const won = r.kind === 'exact' ? e.correct : !e.correct;
         if (won) tally.callsRight++;
@@ -272,10 +379,16 @@ function onEvent(e, quiet) {
       break;
     }
     case 'lose':
-      setTimeout(() => { plates.shake(e.seat); audio.sfx('dieLost'); setTimeout(() => audio.sfx('splash'), 380); }, view.reveal?.kind === 'timeout' ? 0 : revealDelay());
+      cue('lose', view.reveal?.kind === 'timeout' ? 0 : revealDelay(), () => {
+        plates.shake(e.seat); audio.sfx('dieLost', seatPan(e.seat)); setTimeout(() => audio.sfx('splash'), 380);
+        if (e.seat === me) buzz(40);
+      });
       break;
     case 'out':
-      setTimeout(() => { audio.sfx('out'); callout(e.seat === me ? 'Your cup is empty. You are out!' : `${seatName(e.seat)} is out!`, 'red', 2000); }, revealDelay() + 900);
+      cue('out', revealDelay() + 900, () => {
+        audio.sfx('out'); callout(e.seat === me ? 'Your cup is empty. You are out!' : `${seatName(e.seat)} is out!`, 'red', 2000);
+        if (e.seat === me) buzz([60, 50, 90]);
+      });
       break;
     case 'timeout':
       audio.sfx('timeout');
@@ -288,13 +401,15 @@ function updateHud() {
   $('hud-round').textContent = `Round ${view.round} \u00b7 ${view.totalDice} dice on the table`;
   const r = [view.rules.onesWild ? '<b>Ones wild</b> \u00b7 bid ones at half' : 'Ones not wild'];
   if (view.rules.exactCall) r.push('<b>Exact call</b>');
+  const st = STAKES[view.rules.stakes];
+  if (st && view.rules.stakes !== 'harbour') r.push(`<b>${st.label}</b> table`);
   if (view.you < 0) r.push('Watching: you are dealt in at the next table');
   $('hud-rules').innerHTML = r.join(' \u00b7 ');
 }
 
 // ---------- bid picker: only legal raises are selectable ----------
 // Legality always comes from L.isRaise with the table's rule; a face's legal quantities run from minQty(face) up.
-const myTurn = () => view && view.phase === 'bidding' && view.turn === view.you && view.you >= 0;
+const myTurn = () => view && view.phase === 'bidding' && view.turn === view.you && view.you >= 0 && !pending;
 const raiseOK = (qty, face) => L.isRaise({ qty, face }, view.bid, view.rules.onesWild);
 function minQty(face) {
   for (let q = 1; q <= view.totalDice; q++) if (raiseOK(q, face)) return q;
@@ -394,10 +509,36 @@ function askAdvice() {
   const btn = adviceShown.type === 'call' ? $('btn-call') : adviceShown.type === 'exact' ? $('btn-exact') : $('btn-bid');
   btn.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-4px)' }, { transform: 'translateY(0)' }], { duration: 300, iterations: 2 });
 }
-function doBid() { if (myTurn() && legal(pick)) { audio.sfx('click'); send({ type: 'bid', qty: pick.qty, face: pick.face }); adviceShown = null; } }
-function doCall() { if (myTurn() && view.bid) send({ type: 'call' }); }
-function doExact() { if (myTurn() && view.bid && view.rules.exactCall) send({ type: 'exact' }); }
-function doContinue() { if (view?.phase === 'reveal' && !renderer.revealBusy()) { audio.sfx('click'); send({ type: 'continue' }); } }
+function doBid() {
+  if (!myTurn() || !legal(pick)) return;
+  audio.sfx('click');
+  const qty = pick.qty, face = pick.face;
+  if (send({ type: 'bid', qty, face })) markPending([`${qty} \u00d7 `, dieFace(face)], '');
+  adviceShown = null;
+}
+function doCall() { if (myTurn() && view.bid && send({ type: 'call' })) markPending('Liar!', 'liar'); }
+function doExact() { if (myTurn() && view.bid && view.rules.exactCall && send({ type: 'exact' })) markPending('Spot on!', 'spot'); }
+// During the count the first press hurries the reveal along; once it has settled, the next deals the next round.
+function doContinue() {
+  if (view?.phase !== 'reveal') return;
+  if (renderer.revealBusy()) { skipReveal(); return; }
+  audio.sfx('click'); send({ type: 'continue' });
+}
+// A guest's move goes over the network: the plate says it and the picker waits until the host's view shows it
+// (or two seconds pass, when the host refused it). Solo and host moves apply at once and never wait.
+function markPending(content, cls) {
+  if (session.kind !== 'guest' || !view) return;
+  clearPending();
+  pending = { round: view.round, hist: view.history.length, timer: setTimeout(() => { clearPending(); if (view) updatePicker(view.phase); }, 2000) };
+  plates.say(view.you, content, cls, cls ? 2600 : 0);
+  paintPicker();
+}
+function clearPending() { if (pending) { clearTimeout(pending.timer); pending = null; } }
+// A tap on the table itself (not a control) during the count hurries it along too.
+stage.addEventListener('pointerdown', e => {
+  if (screen !== 'table' || view?.phase !== 'reveal' || e.target.closest('button, #picker, .intro')) return;
+  if (renderer.revealBusy()) skipReveal();
+});
 
 $('qty-down').addEventListener('click', () => stepQty(-1));
 $('qty-up').addEventListener('click', () => stepQty(1));
@@ -416,6 +557,69 @@ function updateClock(frac) {
   const sec = Math.ceil(left / view.rules.tickRate);
   $('clock').classList.toggle('hurry', sec <= 8);
   if (sec !== lastClockSec) { if (sec <= 5 && sec > 0) audio.sfx('tick'); lastClockSec = sec; }
+}
+
+// ---------- first table: a short card, then tips that teach by doing ----------
+// The first Play deals the table under a three-line card (the rules that matter now, and the table stakes). While
+// it is open the bots play on, but your own turn clock waits. After it, three tips point at your dice, the slate
+// and the picker until you make your first move.
+function openIntro(focus = true) {
+  introOpen = true;
+  $('intro-wild').hidden = !settings.onesWild;
+  paintStakes($('intro-stakes'), $('intro-note'));
+  $('intro').hidden = false; $('callout').hidden = true;
+  if (focus) $('intro-go').focus({ preventScroll: true });
+  updateTips();
+}
+function closeIntro() {
+  if (!introOpen) return;
+  introOpen = false; $('intro').hidden = true;
+  if (intro < 1) { intro = 1; store.set('intro', 1); }
+  updateTips();
+}
+// Your first move (any way it is made) ends the lesson: the card if still open, and the tips.
+function firstMove() {
+  if (introOpen) { introOpen = false; $('intro').hidden = true; }
+  if (intro < 2) { intro = 2; store.set('intro', 2); }
+  updateTips();
+}
+function updateTips() {
+  const on = intro === 1 && !introOpen && screen === 'table' && !!view && view.you >= 0 && view.phase === 'bidding' && view.seats[view.you]?.count > 0;
+  const mine = on && myTurn();
+  $('tip-dice').hidden = !on || mine;
+  $('tip-slate').hidden = !on || mine || !view.bid;
+  $('tip-pick').hidden = !mine;
+}
+$('intro-go').addEventListener('click', () => { audio.sfx('click'); closeIntro(); });
+
+// Table stakes buttons, on the setup screen and on the first-table card.
+function paintStakes(root, note) {
+  if (!root.childElementCount) {
+    for (const [k, s] of Object.entries(STAKES)) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'stake'; b.dataset.k = k; b.textContent = s.label; b.setAttribute('role', 'radio');
+      b.addEventListener('click', () => chooseStakes(k));
+      root.append(b);
+    }
+  }
+  for (const b of root.children) { const on = b.dataset.k === settings.stakes; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+  note.textContent = STAKES[settings.stakes].note;
+}
+function chooseStakes(k) {
+  audio.sfx('pick');
+  if (settings.stakes === k) return;
+  settings.stakes = k; store.set('settings', settings);
+  paintStakes($('setup-stakes'), $('setup-stakes-note'));
+  // On the first-table card nothing of yours has been played: deal again at the chosen stakes.
+  if (introOpen && session === solo) { startTable(); openIntro(false); }
+  else if (introOpen) paintStakes($('intro-stakes'), $('intro-note'));
+}
+
+// Screen readers hear whose turn it is with your dice and the bid to beat; the canvas itself has no text.
+function announceTurn() {
+  const me = view.seats[view.you], b = view.bid;
+  const dice = (me?.dice || []).slice().sort((x, y) => x - y).join(', ');
+  $('sr').textContent = `Your turn. Your dice: ${dice}. ` + (b ? `Bid to beat: ${bidText(b.qty, b.face)}, by ${seatName(b.seat)}.` : 'You open the bidding.');
 }
 
 // ---------- result ----------
@@ -447,8 +651,12 @@ function showResult() {
   if (!watching && !win && winner) parts.push(`${winner.name} took the table.`);
   if (!watching) parts.push(`${view.round} round${view.round === 1 ? '' : 's'} \u00b7 ${tally.bids} bids \u00b7 ${tally.callsRight} of ${tally.calls} calls right`);
   $('res-detail').textContent = parts.join(' ');
+  const review = watching ? [] : reviewLines();
+  $('res-review').replaceChildren(...review.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  $('res-review').hidden = !review.length;
   if (inRoom()) $('res-record').textContent = '';
   else showRecord($('res-record'));
+  closeIntro(); $('why').hidden = true;
   // Buttons: solo deals and changes the table; the host deals again or returns to the lobby; guests wait.
   const k = session.kind;
   $('again').hidden = k === 'guest';
@@ -460,6 +668,27 @@ function showResult() {
   audio.setIntensity(0);
   setScreen('result');
   (k === 'guest' ? $('res-title-btn') : $('again')).focus();
+}
+// The result screen's review: how often you chose as the Old Salt would at the same decision (raise, call or spot
+// on), then up to two challenges that cost you a die, those where the Old Salt would have played otherwise first.
+function reviewLines() {
+  const moves = decisions.filter(d => d.advice && d.type !== 'timeout');
+  if (!moves.length) return [];
+  const same = moves.filter(agrees).length;
+  const lines = [`You chose like the Old Salt on ${same} of ${moves.length} turn${moves.length === 1 ? '' : 's'} (raise, call or spot on).`];
+  const costly = decisions.filter(d => d.outcome && !d.outcome.won);
+  const shown = costly.filter(d => d.advice && !agrees(d)).slice(-2);
+  for (let i = costly.length - 1; i >= 0 && shown.length < 2; i--) if (!shown.includes(costly[i])) shown.push(costly[i]);
+  shown.sort((a, b) => a.round - b.round);
+  for (const d of shown) {
+    const b = d.outcome.bid, n = d.outcome.count;
+    const what = d.type === 'bid' ? `your bid of ${bidText(b.qty, b.face)} was called, and there were ${n}.`
+      : d.type === 'exact' ? `you said spot on to ${bidText(b.qty, b.face)}, and there were ${n}.`
+      : `you called ${bidText(b.qty, b.face)} a lie, and there were ${n}.`;
+    const salt = saltSays(d);
+    lines.push(`Round ${d.round}: ${what}${salt ? ' ' + salt : ''}`);
+  }
+  return lines;
 }
 function showRecord(el) {
   el.textContent = record.games ? `Tables won ${record.wins} of ${record.games} \u00b7 best finish ${ORD(record.bestPlace)} \u00b7 best streak ${record.bestStreak}` : '';
@@ -486,10 +715,11 @@ function paintSetup() {
   [...$('setup-bots').children].forEach((el, i) => el.classList.toggle('on', i < settings.bots));
   $('opt-wild').checked = settings.onesWild; $('opt-exact').checked = settings.exactCall;
   $('setup-go').textContent = `Sit down (${settings.bots + 1} seats)`;
+  paintStakes($('setup-stakes'), $('setup-stakes-note'));
 }
 $('opt-wild').addEventListener('change', e => { settings.onesWild = e.target.checked; audio.sfx('pick'); });
 $('opt-exact').addEventListener('change', e => { settings.exactCall = e.target.checked; audio.sfx('pick'); });
-$('setup-go').addEventListener('click', () => { store.set('settings', settings); audio.sfx('click'); startTable(); });
+$('setup-go').addEventListener('click', () => { store.set('settings', settings); audio.sfx('click'); startTable(); if (intro < 1) openIntro(); });
 $('setup-back').addEventListener('click', () => { store.set('settings', settings); audio.sfx('click'); setScreen('title'); });
 
 // ---------- lobby: create, join, leave ----------
@@ -784,7 +1014,7 @@ function showJoin(manual = false) {
 const gesture = () => audio.unlock();
 $('lobby-pair').hidden = !canLobby;
 $('app-link').hidden = inApp || !canLobby;
-$('start').addEventListener('click', () => { gesture(); audio.sfx('click'); startTable(); });
+$('start').addEventListener('click', () => { gesture(); audio.sfx('click'); startTable(); if (intro < 1) openIntro(); });
 $('btn-lobby').addEventListener('click', () => { gesture(); audio.sfx('click'); createLobby(); });
 $('btn-join').addEventListener('click', () => { gesture(); audio.sfx('click'); showJoin(true); });
 $('btn-setup').addEventListener('click', () => { gesture(); audio.sfx('click'); buildSetup(); setScreen('setup'); $('setup-go').focus(); });
@@ -822,6 +1052,11 @@ addEventListener('keydown', e => {
   if (screen === 'notice' && k === 'Escape') { $('notice-ok').click(); return; }
   if (screen === 'result' && k === ' ' && session.kind !== 'guest') { e.preventDefault(); $('again').click(); return; }
   if (screen !== 'table' || !view) return;
+  // The first-table card: Enter or Space on its own buttons act on them; elsewhere they (and Escape) close it.
+  if (introOpen && (k === 'Escape' || k === 'Enter' || k === ' ')) {
+    if (k !== 'Escape' && document.activeElement?.closest?.('.intro')) return;
+    e.preventDefault(); closeIntro(); return;
+  }
   if (view.phase === 'reveal' && (k === ' ' || k === 'Enter')) { e.preventDefault(); doContinue(); return; }
   if (!myTurn()) return;
   if (k === 'ArrowUp') { e.preventDefault(); stepQty(1); }
@@ -841,14 +1076,15 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { pau
 
 // ---------- loop: fixed 60 Hz step, logic at meta.tickRate (solo; rooms are paced by their clock) ----------
 const STEP = 1000 / 60, LOGIC_EVERY = Math.round(60 / L.meta.tickRate);
-let acc = 0, last = performance.now(), steps = 0, paused = false, fps = 60, frames = 0, fpsT = last;
+let acc = 0, last = performance.now(), steps = 0, paused = false, fps = 60, frames = 0, fpsT = last, shakeX = 0, shakeY = 0;
 function frame(now) {
   const dt = Math.min(250, now - last); last = now;
   if (!paused) {
     acc += dt;
     while (acc >= STEP) {
       acc -= STEP; steps++;
-      if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0) logicTick();
+      // Solo rules step here; the first-table card holds your own turn clock (the bots still play) until it closes.
+      if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0 && !(introOpen && myTurn())) logicTick();
     }
   }
   frames++; if (now - fpsT >= 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
@@ -856,6 +1092,11 @@ function frame(now) {
   if (view) {
     const hud = { ghost: myTurn() && legal(pick) ? { qty: pick.qty, face: pick.face } : null };
     renderer.draw(view, now, hud);
+    const sh = renderer.shake();
+    if (sh.x !== shakeX || sh.y !== shakeY) {
+      shakeX = sh.x; shakeY = sh.y;
+      $('seats').style.transform = shakeX || shakeY ? `translate(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px)` : '';
+    }
     if (screen === 'table') updateClock((steps % LOGIC_EVERY) / LOGIC_EVERY);
   } else renderer.draw(idleView, now, { ghost: null });
   requestAnimationFrame(frame);

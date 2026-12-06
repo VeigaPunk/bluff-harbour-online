@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the openmotion_game_write_files payload for this game repository.
 // Usage: node tools/sync-game.mjs
-// Then:  mcp__openmotion_game_write_files @/tmp/arcade-sync/<slug>.json
+// Then:  mcp__openmotion_game_write_files @${ARCADE_SYNC_DIR:-${TMPDIR:-/tmp}/arcade-sync}/<slug>.json
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,8 +11,9 @@ const { slug, id } = JSON.parse(readFileSync(join(root, 'opengame.json'), 'utf8'
 
 // Mirrors textExtensions in opengame/game-projects.ts; anything else must go through the asset library.
 const text = /\.(html|htm|css|js|mjs|cjs|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
-// Repository tooling, binary sources and the site-only Android download page stay out of the workspace game.
-const reserved = new Set(['game.json', 'trailer', 'assets-src', 'tools', 'android', 'app', 'opengame.json']);
+// Repository tooling, the README, binary sources, the Android wrapper and the site-only download page stay out of
+// the workspace game.
+const reserved = new Set(['game.json', 'trailer', 'assets-src', 'tools', 'android', 'app', 'README.md', 'opengame.json']);
 const files = [];
 const skipped = [];
 
@@ -34,7 +35,7 @@ if (!files.length || files.length > 100 || bytes > 8 * 1024 * 1024) {
   process.exit(1);
 }
 
-const out = join('/tmp/arcade-sync', `${slug}.json`);
+const out = join(process.env.ARCADE_SYNC_DIR || join(process.env.TMPDIR || '/tmp', 'arcade-sync'), `${slug}.json`);
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify({ id, files }));
 console.log(`${slug} -> ${id}: ${files.length} files, ${bytes} bytes -> ${out}`);

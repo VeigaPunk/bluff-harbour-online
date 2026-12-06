@@ -30,6 +30,18 @@ export const config = {
     { name: 'Tobias Reef', temper: 'steady' },
     { name: 'Gull Harker', temper: 'reckless' },
   ],
+  // Table stakes (opt-in, per table): how hard the computer players play. 'harbour' is the default table and leaves
+  // every bot decision exactly as without stakes. The others bend the same move values: noise scales each
+  // temperament's noise (looser picks among the scored moves), callBias is added to its calling bias (+ calls later),
+  // bias scales every temperament bias (callBias, risk, lie, ones, push) toward or away from the shared core.
+  // The bot still draws exactly one ctx.random() per decision, so the random stream order never changes.
+  // Measured with the advisor on the human seat, ones wild, 1000 seeded games per cell (design/verification.md):
+  // 4 seats 53.0 / 24.8 / 16.8 % wins, 6 seats 51.0 / 16.1 / 9.3 % for greenhorn / harbour / veteran.
+  stakes: {
+    greenhorn: { noise: 8, callBias: 0.08, bias: 1 },
+    harbour: null,
+    veteran: { noise: 0.5, callBias: -0.03, bias: 1.4 },
+  },
 };
 
 const MAX_EVENTS = 40;
@@ -288,6 +300,38 @@ function temperOf(seat) {
   return (seat && seat.kind === 'bot' && config.temperaments[seat.temper]) || null;
 }
 
+// Table stakes: a known non-default key, or null for the default table.
+const isStakes = (k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(config.stakes, k);
+function stakesOf(state) {
+  const k = state && state.rules ? state.rules.stakes : undefined;
+  return isStakes(k) ? config.stakes[k] : null;
+}
+// Rules for a new table. The default table carries no stakes key, so its state is exactly as before stakes existed.
+function tableRules(onesWild, exactCall, stakes) {
+  const rules = { onesWild: onesWild !== false, exactCall: exactCall === true };
+  if (isStakes(stakes) && config.stakes[stakes]) rules.stakes = stakes;
+  return rules;
+}
+const BENT = new Map();
+function bendTemper(t, st) {
+  let out = BENT.get(t);
+  if (!out) { out = new Map(); BENT.set(t, out); }
+  let b = out.get(st);
+  if (!b) {
+    b = {
+      ...t,
+      noise: t.noise * st.noise,
+      callBias: t.callBias * st.bias + st.callBias,
+      risk: 1 + (t.risk - 1) * st.bias,
+      lie: t.lie * st.bias,
+      ones: t.ones * st.bias,
+      push: t.push * st.bias,
+    };
+    out.set(st, b);
+  }
+  return b;
+}
+
 // Distinct seats other than `exclude` that bid `face` in history[0..upto), plus
 // `extra` (a seat about to bid it); capped so history cannot dominate. This is
 // the simple inference a table reader applies, used to predict their calls.
@@ -516,7 +560,9 @@ function chooseAdvisorAction(state, idx) {
 // at its own `noise` temperature, so no bot plays a fixed pattern.
 function chooseBotAction(state, idx, ctx) {
   const seat = state.seats[idx];
-  const temper = temperOf(seat) || config.temperaments.steady;
+  const base = temperOf(seat) || config.temperaments.steady;
+  const st = stakesOf(state);
+  const temper = st ? bendTemper(base, st) : base;
   const moves = scoreMoves(state, idx);
   const roll = randomFloat(ctx);
   if (!moves.length) return { type: 'call' };
@@ -891,7 +937,7 @@ function makeHumanSeat(id, index, single, connected, expired) {
   };
 }
 
-// options (all optional): { bots, onesWild, exactCall, names: { [playerId]: displayName } }.
+// options (all optional): { bots, onesWild, exactCall, stakes, names: { [playerId]: displayName } }.
 // The runtime calls setup(ctx, players); a lobby host passes options to seat named players
 // and pick the table before the first round.
 export function setup(ctx, players, options) {
@@ -925,7 +971,7 @@ export function setup(ctx, players, options) {
     tick: Number.isFinite(c.tick) ? c.tick : 0,
     serial: 0,
     round: 0,
-    rules: { onesWild: o.onesWild !== false, exactCall: o.exactCall === true },
+    rules: tableRules(o.onesWild, o.exactCall, o.stakes),
     seats,
     phase: 'bidding',
     turn: 0,
@@ -957,7 +1003,7 @@ function applyNewTable(state, ctx, action) {
   for (let i = 0; i < action.bots; i++) seats.push(makeBotSeat(i, usedIds));
 
   state.seats = seats;
-  state.rules = { onesWild: action.onesWild !== false, exactCall: action.exactCall === true };
+  state.rules = tableRules(action.onesWild, action.exactCall, action.stakes);
   if (!seats.some((s) => s.id === state.selfId)) state.selfId = seats[0].id;
   state.phase = 'bidding';
   state.round = 0;
@@ -1033,6 +1079,7 @@ export function validateAction(state, playerId, action, ctx) {
     if (state.phase !== 'over' && humans !== 1) return false;
     if (action.onesWild !== undefined && typeof action.onesWild !== 'boolean') return false;
     if (action.exactCall !== undefined && typeof action.exactCall !== 'boolean') return false;
+    if (action.stakes !== undefined && !isStakes(action.stakes)) return false;
     return true;
   }
 
@@ -1206,6 +1253,7 @@ export function viewFor(state, playerId, ctx) {
     rules: {
       onesWild: !!state.rules.onesWild,
       exactCall: !!state.rules.exactCall,
+      stakes: state.rules.stakes || 'harbour',
       startDice: config.startDice,
       turnTimeoutTicks: config.turnTimeoutTicks,
       revealTicks: config.revealTicks,

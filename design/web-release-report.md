@@ -44,4 +44,4 @@ Branch `tower/apk-release/web`, cut from `main` at db9ab26.
 None.
 
 ## Lane incident
-Three of this lane's edits (README, `design/tests/room.mjs`, `tools/sync-game.mjs`) were first written by mistake to the main checkout at `/home/vgpnk/Projects/bluff-harbour`. Its `git status` then listed exactly those three files as modified, and their diff was exactly this lane's edits. They were moved into this worktree as a patch and the three files in the main checkout were restored with `git checkout --`; its `git status` is clean afterwards.
+Three of this lane's edits (README, `design/tests/room.mjs`, `tools/sync-game.mjs`) were first written by mistake to the main checkout. Its `git status` then listed exactly those three files as modified, and their diff was exactly this lane's edits. They were moved into this worktree as a patch and the three files in the main checkout were restored with `git checkout --`; its `git status` is clean afterwards.

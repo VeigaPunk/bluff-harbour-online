@@ -104,7 +104,7 @@ if [ -n "$tag_exists" ]; then
   refuse "tag $tag already exists on $repo; bump versionName and rebuild instead of re-releasing"
 fi
 
-tmp=$(mktemp -d /tmp/bluff-harbour-release.XXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bluff-harbour-release.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 mkdir -p "$tmp/apk"
@@ -162,6 +162,15 @@ https://veigapunk.github.io/bluff-harbour-online/
 
 Requires Android 8.0 or later.
 
+EOF
+
+# What's new in this version, for players, when design/release-notes/<versionName>.md exists.
+whats_new=design/release-notes/$version.md
+if [ -f "$whats_new" ]; then
+  { printf '## What'"'"'s new in %s\n\n' "$version"; cat "$whats_new"; echo; } >> "$notes"
+fi
+
+cat >> "$notes" <<EOF
 ## Install
 
 1. Download bluff-harbour.apk on the phone:

@@ -6,6 +6,7 @@
 
 const DB_SFX = -11;        // sfx bus level (dBFS)
 const DB_MUSIC = -19;      // music bus level (dBFS)
+const DB_ROOM = -16;       // the room's reverb tail under the sfx, relative to the dry sfx bus
 const BPM = 100;           // 6/8, counted in two dotted-quarter beats
 const BEAT = 60 / BPM;     // 0.6 s dotted quarter
 const EIGHTH = BEAT / 3;   // 0.2 s eighth (six per bar)
@@ -74,6 +75,23 @@ const recordedFile = name => new URL('../assets-src/audio/' + RECORDED_FILES[nam
 
 function dbToGain(db) {
   return Math.pow(10, db / 20);
+}
+
+// A 0.9 s stereo impulse: low-passed noise (wood, not tile) under a fast fade-in and a steep decay. A fixed seed per
+// channel keeps it the same every time and slightly different left and right.
+function roomImpulse(ac) {
+  const rate = ac.sampleRate, len = Math.floor(rate * 0.9), attack = Math.floor(rate * 0.006);
+  const buf = ac.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    let seed = ch ? 0x9e3779b1 : 0x2f6b1d5, lp = 0;
+    for (let i = 0; i < len; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      lp += ((seed / 4294967296) * 2 - 1 - lp) * 0.32;
+      d[i] = lp * Math.pow(1 - i / len, 3.4) * (i < attack ? i / attack : 1);
+    }
+  }
+  return buf;
 }
 
 function getAudioContextCtor() {
@@ -828,6 +846,17 @@ export function createAudio() {
     musicBus = ctx.createGain();
     musicBus.gain.value = dbToGain(DB_MUSIC);
     sfxBus.connect(comp);
+    // The tavern: a short, dark plank-room tail sent in parallel with the dry effects. The impulse is generated
+    // here (no file); without a ConvolverNode the effects simply stay dry.
+    try {
+      const room = ctx.createConvolver();
+      room.buffer = roomImpulse(ctx);
+      const wet = ctx.createGain();
+      wet.gain.value = dbToGain(DB_ROOM);
+      sfxBus.connect(room);
+      room.connect(wet);
+      wet.connect(comp);
+    } catch (e) { /* dry is fine */ }
     musicTone = ctx.createBiquadFilter();
     musicTone.type = 'lowpass';
     musicTone.Q.value = 0.6;
@@ -953,7 +982,10 @@ export function createAudio() {
     }
   }
 
-  function sfx(name) {
+  // pan (optional, -1 left .. 1 right): the voice comes from that side of the table. Every node a sound builds
+  // connects to sfxBus synchronously, so for the length of the call sfxBus is a panner feeding the real bus.
+  function sfx(name, pan) {
+    const bus = sfxBus;
     try {
       if (!ctx || muted || ctx.state === 'closed') return;
       if (typeof name !== 'string') return;
@@ -964,11 +996,17 @@ export function createAudio() {
       const gap = SFX_GAP[name] || 0.05;
       if (now - (name in lastSfx ? lastSfx[name] : -1e9) < gap) return;
       lastSfx[name] = now;
+      if (Number.isFinite(pan) && pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner();
+        p.pan.value = Math.max(-1, Math.min(1, pan));
+        p.connect(bus);
+        sfxBus = p;
+      }
       if (name === 'rattle' || name === 'lift' || name === 'splash') {
         if (playRecording(name)) return;
       }
       fn(now + 0.004);
-    } catch (e) { /* never throw */ }
+    } catch (e) { /* never throw */ } finally { sfxBus = bus; }
   }
 
   function music(on) {

@@ -49,6 +49,34 @@ const STARS = [
 
 const TAU = Math.PI * 2;
 
+// ---------- reveal timeline, shared with client.js so sounds land on the frames they belong to ----------
+// A call holds the frame for a beat (hit-stop) before the first cup lifts; an exact call holds a little longer.
+export const REVEAL_HOLD = { call: 70, exact: 100 };
+const LIFT_STAGGER = 120;
+// Seats whose cups lift at a reveal: every seat that rolled this round (the call may just have emptied its cup).
+export function liftCount(seats) {
+  let n = 0;
+  if (!Array.isArray(seats)) return 0;
+  for (let i = 0; i < seats.length; i++) {
+    const s = seats[i];
+    if (!s) continue;
+    if ((Array.isArray(s.dice) && s.dice.length > 0) || (!s.out && num(s.count, 0) > 0)) n++;
+  }
+  return n;
+}
+// Milliseconds after the call: when matching dice start lighting, and the gap between them.
+export function revealSchedule(lifts, matches, kind) {
+  const hold = REVEAL_HOLD[kind] || 0;
+  return { hold: hold, tallyStart: hold + Math.max(0, lifts - 1) * LIFT_STAGGER + 340, step: Math.min(180, 1500 / Math.max(1, matches)) };
+}
+// Shake, flashes and the exposure flare stay off for players who ask for less motion.
+const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const calm = () => !!(motionQuery && motionQuery.matches);
+// Camera trauma: kicks add to it, it decays, and the frame offset grows with its square.
+const TRAUMA_DECAY = 1.6;
+const TRAUMA_MAX_PX = 16;
+export const TRAUMA = { call: 0.45, exact: 0.6, lostSelf: 0.35, out: 0.5 };
+
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
@@ -1074,7 +1102,7 @@ function drawSlate(c, info, now, fx, sprite) {
   const left = SLATE.x - w / 2;
   const top = SLATE.y - h / 2;
   let dx = 0, dy = 0;
-  if (fx && fx.shakeUntil > now && fx.shakeUntil > fx.shakeStart) {
+  if (fx && fx.shakeUntil > now && fx.shakeUntil > fx.shakeStart && !calm()) {
     const p = clamp01((fx.shakeUntil - now) / Math.max(1, fx.shakeUntil - fx.shakeStart));
     const amp = 6 * p;
     dx = Math.sin(now * 0.09) * amp;
@@ -1354,6 +1382,12 @@ export function createRenderer(g) {
     layoutKey: -1,
     positions: [],
     order: [],
+    hold: null,        // { start, until }: the hit-stop beat after a call, ambient motion frozen
+    trauma: 0,         // 0..1, decays; the frame offset grows with its square
+    kicks: [],         // [{ at, amount }] trauma added when its time comes
+    verdict: null,     // { at, tone: 'warm' | 'dark' }: the exposure flare when the count is settled
+    shakeX: 0,
+    shakeY: 0,
   };
   // One reusable options object for the per-die draw calls (no per-die allocation).
   const dieOpts = { rot: 0, alpha: 1, ring: false, ringColor: BRASS, ringAlpha: 1, ringWild: false, wild: false };
@@ -1413,6 +1447,17 @@ export function createRenderer(g) {
     state.slateFx = null;
     state.tumble = null;
     state.shakeUntil = 0;
+    state.hold = null;
+    state.trauma = 0;
+    state.kicks = [];
+    state.verdict = null;
+    state.shakeX = 0;
+    state.shakeY = 0;
+  }
+
+  function kick(at, amount) {
+    if (calm() || !(amount > 0)) return;
+    state.kicks.push({ at: at, amount: amount });
   }
 
   function startReveal(view, now, event) {
@@ -1429,7 +1474,10 @@ export function createRenderer(g) {
     }
     state.revealActive = true;
     state.liftAt.clear();
-    for (let k = 0; k < order.length; k++) state.liftAt.set(order[k], now + k * 120);
+    const kind = (event && event.liftKind) || (view.reveal && view.reveal.kind) || 'call';
+    const hold = REVEAL_HOLD[kind] || 0;
+    state.hold = hold > 0 ? { start: now, until: now + hold } : null;
+    for (let k = 0; k < order.length; k++) state.liftAt.set(order[k], now + hold + k * LIFT_STAGGER);
 
     const bid = view.bid || (view.reveal && view.reveal.bid) || (event ? { qty: event.qty, face: event.face } : null);
     const onesWild = !!(view.rules && view.rules.onesWild);
@@ -1446,8 +1494,8 @@ export function createRenderer(g) {
         }
       }
     }
-    const liftSpan = order.length ? (order.length - 1) * 120 + 220 : 0;
-    const highlightStart = now + liftSpan + 120;
+    const liftSpan = order.length ? (order.length - 1) * LIFT_STAGGER + 220 : 0;
+    const highlightStart = now + hold + liftSpan + 120;
     const interval = Math.min(180, 1500 / Math.max(1, matches.length));
     state.highlights = matches.map((m, k) => ({
       seat: m.seat,
@@ -1461,8 +1509,15 @@ export function createRenderer(g) {
       start: now,
     };
     const last = state.highlights.length ? state.highlights[state.highlights.length - 1].t : highlightStart;
-    const target = Math.max(now + 2600, last + 300);
-    state.busyUntil = Math.max(state.busyUntil, Math.min(now + 3500, target));
+    const target = Math.max(now + hold + 2600, last + 300);
+    state.busyUntil = Math.max(state.busyUntil, Math.min(now + hold + 3500, target));
+    // Exposure: a warm lantern flare on a correct exact call, a dip when the count goes against the viewer.
+    const r = view.reveal;
+    const you = Number.isInteger(view.you) ? view.you : -1;
+    let tone = null;
+    if (r && r.kind === 'exact' && r.correct) tone = 'warm';
+    else if (r && you >= 0 && Array.isArray(r.losers) && r.losers.indexOf(you) >= 0) tone = 'dark';
+    state.verdict = tone ? { at: last + 60, tone: tone } : null;
   }
 
   function scheduleFlight(event, view, now) {
@@ -1492,6 +1547,7 @@ export function createRenderer(g) {
     });
     const land = startAt + 760;
     state.busyUntil = Math.max(state.busyUntil, Math.min(land + 60, now + 3600));
+    if (seat >= 0 && seat === (view && view.you)) kick(startAt, TRAUMA.lostSelf);
   }
 
   function burstWinner(event, view, now) {
@@ -1522,6 +1578,8 @@ export function createRenderer(g) {
       state.slateFx = { kind: 'bid', flashStart: now, flashUntil: now + 430, shakeStart: now, shakeUntil: now };
     } else if (kind === 'call' || kind === 'exact') {
       state.slateFx = { kind: 'danger', flashStart: now, flashUntil: now + 620, shakeStart: now, shakeUntil: now + 380 };
+      // The table kicks when the hold ends, as the first cup starts to move.
+      kick(now + (REVEAL_HOLD[kind] || 0), TRAUMA[kind]);
     } else if (kind === 'lift') {
       if (view && view.reveal && view.reveal.kind === 'timeout') return;
       startReveal(view, now, event);
@@ -1529,6 +1587,10 @@ export function createRenderer(g) {
       scheduleFlight(event, view, now);
     } else if (kind === 'out') {
       if (Number.isInteger(event.seat)) state.outAt.set(event.seat, now);
+      if (view && event.seat === view.you) {
+        const f = state.flights.length ? state.flights[state.flights.length - 1] : null;
+        kick(f ? f.start : now, TRAUMA.out);
+      }
     } else if (kind === 'timeout') {
       if (Number.isInteger(event.seat)) state.pulses.set(event.seat, { start: now, until: now + 1100 });
     } else if (kind === 'over') {
@@ -1585,7 +1647,7 @@ export function createRenderer(g) {
       }
     }
     let shakeX = 0;
-    if (now < state.shakeUntil) shakeX = Math.sin(now * 0.075 + index * 1.9) * 2.6;
+    if (now < state.shakeUntil && !calm()) shakeX = Math.sin(now * 0.075 + index * 1.9) * 2.6;
     const o = cupOpts;
     o.liftPx = liftPx;
     o.rot = rot;
@@ -1720,6 +1782,57 @@ export function createRenderer(g) {
     state.lastView = view || state.lastView;
     flushPending(now);
 
+    // Trauma: due kicks land, then it decays; reduced motion keeps the frame still.
+    for (let i = state.kicks.length - 1; i >= 0; i--) {
+      if (now >= state.kicks[i].at) {
+        state.trauma = Math.min(1, state.trauma + state.kicks[i].amount);
+        state.kicks.splice(i, 1);
+      }
+    }
+    state.trauma = Math.max(0, state.trauma - TRAUMA_DECAY * dt);
+    if (state.trauma > 0 && !calm()) {
+      const a = TRAUMA_MAX_PX * state.trauma * state.trauma;
+      state.shakeX = a * (Math.sin(now * 0.047) * 0.6 + Math.sin(now * 0.131 + 1.3) * 0.4);
+      state.shakeY = a * 0.7 * (Math.sin(now * 0.059 + 2.1) * 0.6 + Math.sin(now * 0.097 + 0.4) * 0.4);
+    } else {
+      state.shakeX = 0;
+      state.shakeY = 0;
+    }
+    const shaking = state.shakeX !== 0 || state.shakeY !== 0;
+    if (shaking) {
+      g.save();
+      g.translate(state.shakeX, state.shakeY);
+    }
+    drawScene(view, now, dt, hud);
+    if (shaking) g.restore();
+    drawExposure(now);
+  }
+
+  // The settled count lifts or dims the whole frame for a moment (never under reduced motion).
+  function drawExposure(now) {
+    const v = state.verdict;
+    if (!v || now < v.at || calm()) return;
+    const t = (now - v.at) / 420;
+    if (t >= 1) {
+      state.verdict = null;
+      return;
+    }
+    const env = t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.88;
+    const base = typeof g.globalAlpha === 'number' ? g.globalAlpha : 1;
+    g.save();
+    if (v.tone === 'warm') {
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = base * 0.11 * env;
+      g.fillStyle = BRASS;
+    } else {
+      g.globalAlpha = base * 0.2 * env;
+      g.fillStyle = '#1a0806';
+    }
+    g.fillRect(0, 0, STAGE.w, STAGE.h);
+    g.restore();
+  }
+
+  function drawScene(view, now, dt, hud) {
     ensureCache();
     if (state.cache) {
       g.drawImage(state.cache, 0, 0, STAGE.w, STAGE.h);
@@ -1735,10 +1848,14 @@ export function createRenderer(g) {
       state.glows = makeGlows(g);
     }
     const G = state.glows;
-    drawSea(g, now);
-    drawLantern(g, now, G);
-    drawMotes(g, now);
-    drawCandleFlame(g, now, G);
+    // Hit-stop: while the call's beat is held, the room's own motion stops with it.
+    const held = state.hold && now < state.hold.until;
+    const amb = held ? state.hold.start : now;
+    if (held) dt = 0;
+    drawSea(g, amb);
+    drawLantern(g, amb, G);
+    drawMotes(g, amb);
+    drawCandleFlame(g, amb, G);
 
     if (!view || !Array.isArray(view.seats)) {
       updateParticles(state.particles, dt);
@@ -1819,13 +1936,15 @@ export function createRenderer(g) {
     drawParticles(g, state.particles);
   }
 
-  function revealBusy() {
+  function clockNow() {
     const real = clockMs();
     // draw() owns the animation clock; revealBusy() has no time argument, so
     // extrapolate from the last draw to stay correct for any nowMs epoch.
-    const now = Number.isFinite(state.lastDrawNow)
-      ? state.lastDrawNow + Math.max(0, real - state.lastDrawClock)
-      : real;
+    return Number.isFinite(state.lastDrawNow) ? state.lastDrawNow + Math.max(0, real - state.lastDrawClock) : real;
+  }
+
+  function revealBusy() {
+    const now = clockNow();
     if (state.pending.length > 0) flushPending(now);
     const view = state.lastView;
     if (view && view.phase === 'reveal' && view.reveal && view.reveal.kind !== 'timeout' && !state.revealActive) {
@@ -1839,12 +1958,55 @@ export function createRenderer(g) {
     return false;
   }
 
+  // Fast-forwards a reveal in progress: every cup still down lifts now, the uncounted dice light in a quick
+  // ripple, and the lost die flies at once. Returns when, from now, the count is settled and the first die flies
+  // (ms), or null when there was nothing left to hurry.
+  function skipReveal() {
+    if (!revealBusy()) return null;
+    const now = clockNow();
+    state.hold = null;
+    state.liftAt.forEach((t, seat) => {
+      if (t > now - 80) state.liftAt.set(seat, now - 80);
+    });
+    let k = 0;
+    for (let i = 0; i < state.highlights.length; i++) {
+      const h = state.highlights[i];
+      if (h.t > now + 180) h.t = now + 180 + k++ * 28;
+    }
+    const last = state.highlights.length ? Math.max(now, state.highlights[state.highlights.length - 1].t) : now;
+    let firstFlight = Infinity;
+    let end = last + 200;
+    for (let i = 0; i < state.flights.length; i++) {
+      const f = state.flights[i];
+      if (f.start > now) {
+        f.start = last + 100 + i * 60;
+        f.dur = 520;
+      }
+      firstFlight = Math.min(firstFlight, f.start);
+      end = Math.max(end, f.start + f.dur);
+    }
+    for (let i = 0; i < state.kicks.length; i++) {
+      if (state.kicks[i].at > now) state.kicks[i].at = Number.isFinite(firstFlight) ? firstFlight : now;
+    }
+    if (state.verdict && state.verdict.at > now) state.verdict.at = last + 40;
+    state.busyUntil = end;
+    return { settled: Math.max(0, last + 40 - now), flies: Number.isFinite(firstFlight) ? Math.max(0, firstFlight - now) : Math.max(0, last + 40 - now) };
+  }
+
+  // The frame offset this frame (stage px), so the DOM seat plates can move with the table.
+  const shakeOut = { x: 0, y: 0 };
+  function shake() {
+    shakeOut.x = state.shakeX;
+    shakeOut.y = state.shakeY;
+    return shakeOut;
+  }
+
   function onEvent(event, view) {
     if (!event) return;
     if (view) state.lastView = view;
     state.pending.push({ event: event, view: view || state.lastView });
   }
 
-  return { onEvent: onEvent, draw: draw, revealBusy: revealBusy };
+  return { onEvent: onEvent, draw: draw, revealBusy: revealBusy, skipReveal: skipReveal, shake: shake };
 }
 

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./music.css"></head>
 <body>
 <div id="frame">
-<canvas id="game" width="960" height="540" aria-label="Tavern table"></canvas>
+<canvas id="game" width="960" height="540" aria-label="Tavern table: the cups, your dice and the chalk slate with the standing bid"></canvas>
 <div id="stage" data-screen="title">
 
   <div id="hud" aria-live="polite">
@@ -14,7 +14,12 @@
     <div id="hud-rules"></div>
   </div>
   <div id="seats"></div>
-  <div id="callout" hidden></div>
+  <div id="callout" hidden aria-live="polite"></div>
+  <div id="why" hidden aria-live="polite"></div>
+  <div id="tip-dice" class="tip" hidden>Your dice. Only you can see them.</div>
+  <div id="tip-slate" class="tip" hidden>The bid to beat. Each new bid must top it.</div>
+  <div id="tip-pick" class="tip side" hidden>Your move: choose how many and which face, then <b>Raise</b>. Think the last bid is a lie? <b>Liar!</b> Stuck? Ask the Old Salt.</div>
+  <p id="sr" class="sr-only" aria-live="polite"></p>
 
   <div id="picker" hidden>
     <div class="pk-row pk-qty">
@@ -27,11 +32,11 @@
     <div class="pk-row pk-hint" id="pk-hint"></div>
     <div class="pk-row pk-acts">
       <button id="btn-bid" class="brass">Bid</button>
-      <button id="btn-call" class="red">Liar!</button>
-      <button id="btn-exact" class="teal">Spot on</button>
+      <button id="btn-call" class="red" title="Call the last bid a lie: every cup lifts and the dice are counted (L)">Liar!</button>
+      <button id="btn-exact" class="teal" title="Say the last bid is exactly right: if so, everyone else loses a die; if not, you do (S)">Spot on</button>
     </div>
     <div class="pk-row pk-foot">
-      <button id="btn-advice" class="ghost">Ask the Old Salt</button>
+      <button id="btn-advice" class="ghost" title="The move a careful player would make with your dice and the bids so far (A)">Ask the Old Salt</button>
       <div id="clock"><div id="clock-fill"></div></div>
     </div>
   </div>
@@ -39,6 +44,18 @@
   <button id="btn-continue" class="brass" hidden>Next round &rsaquo;</button>
   <button id="mute" aria-label="Sound on" title="Sound (M)">&#9835;</button>
   <div id="music"></div>
+
+  <div id="intro" class="intro" hidden role="dialog" aria-labelledby="intro-title" aria-describedby="intro-rules">
+    <h2 id="intro-title">Your first table</h2>
+    <ol id="intro-rules">
+      <li>Everyone hides five dice under a cup. <b>You see only your own</b>, at the front of the table.</li>
+      <li>Take turns raising the bid: <b>at least</b> so many of one face on the <b>whole table</b>, every cup counted.<span id="intro-wild"> <b>Ones are wild</b>: they count as any face.</span></li>
+      <li>Doubt the last bid? Shout <b>Liar!</b> The cups lift, and whoever was wrong loses a die. Hold a die the longest to win.</li>
+    </ol>
+    <div class="intro-row"><span class="intro-k">Table stakes</span><div id="intro-stakes" class="stakes" role="radiogroup" aria-label="Table stakes"></div></div>
+    <p id="intro-note" class="stakes-note"></p>
+    <button id="intro-go" class="brass">Deal me in</button>
+  </div>
 
   <section id="title" class="screen">
     <h1><span>Bluff</span> Harbour</h1>
@@ -63,6 +80,7 @@
     <h2>Pull up a chair</h2>
     <p class="sub">Choose who sits at your table.</p>
     <div id="setup-bots"></div>
+    <div class="stakes-row"><span class="intro-k">Table stakes</span><div id="setup-stakes" class="stakes" role="radiogroup" aria-label="Table stakes"></div><span id="setup-stakes-note" class="stakes-note"></span></div>
     <div class="toggles">
       <label class="toggle"><input type="checkbox" id="opt-wild"><span>Ones are wild</span><small>Ones count toward every face, and you can bid ones at half the count.</small></label>
       <label class="toggle"><input type="checkbox" id="opt-exact"><span>Exact call</span><small>Say "Spot on": if the bid is exactly right, everyone else loses a die.</small></label>
@@ -83,8 +101,8 @@
       <li>Think the last bid is a lie? Shout <b>Liar!</b> Every cup lifts and the dice are counted. If the bid holds, the caller loses a die. If it was a bluff, the bidder loses one.</li>
       <li>Lose all your dice and you're out. The last player holding dice wins the table.</li>
     </ol>
-    <p class="sub">Table setup: turn <b>Ones wild</b> off for plain counting, where ones are simply the lowest face. <b>Exact call</b> &mdash; say "Spot on" when the bid is exactly right: everyone else loses a die; miss and you lose one.</p>
-    <p class="keys">Keys: &uarr;&darr; quantity &middot; &larr;&rarr; or 1&ndash;6 face &middot; Enter bid &middot; L liar &middot; S spot on &middot; A advice &middot; Space next round &middot; M sound &middot; P music on/off &middot; N next track</p>
+    <p class="sub">Table setup: turn <b>Ones wild</b> off for plain counting, where ones are simply the lowest face. <b>Exact call</b> &mdash; say "Spot on" when the bid is exactly right: everyone else loses a die; miss and you lose one. <b>Table stakes</b> set how sharp the computer players are: Greenhorn, Harbour or Veteran.</p>
+    <p class="keys">Keys: &uarr;&darr; quantity &middot; &larr;&rarr; or 1&ndash;6 face &middot; Enter bid &middot; L liar &middot; S spot on &middot; A advice &middot; Space hurry the count, then next round &middot; M sound &middot; P music on/off &middot; N next track</p>
     <div class="menu"><button id="how-back" class="brass">Got it</button></div>
   </section>
 
@@ -150,6 +168,7 @@
     <h2 id="res-title"></h2>
     <p id="res-rank" class="rank"></p>
     <p id="res-detail" class="sub"></p>
+    <ul id="res-review" class="review" hidden></ul>
     <p id="res-record" class="record"></p>
     <div class="menu row">
       <button id="again" class="brass big">Deal again</button>

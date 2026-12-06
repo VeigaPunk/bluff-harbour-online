@@ -4,6 +4,10 @@ Liar's dice at a dockside tavern table. Play alone against computer players, or 
 
 **[Play in the browser](https://veigapunk.github.io/bluff-harbour-online/)** · **[Download the Android app (APK)](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)** · [Latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest)
 
+## Playing alone
+
+Choose **Play** and you sit down with three computer players (change the table under **Table setup**). The first time, a short card shows the three rules that matter and lets you pick the **table stakes**: Greenhorn (loose players, a good table to learn on), Harbour (the house table) or Veteran (sharp, tight players). Stuck on your turn? **Ask the Old Salt** for the move a careful player would make. After each reveal a line under the verdict says what the cups held and who loses a die, and when the table is over the result screen looks back at your decisions next to the Old Salt's.
+
 ## Playing with friends
 
 1. Open the game and choose **Create lobby**.
@@ -35,6 +39,9 @@ Checks:
 ```sh
 node design/tests/harness.mjs   # rules, bots, hidden information
 node design/tests/room.mjs      # lobby protocol: host and guests over in-memory channels
+node design/tests/stakes.mjs    # table stakes: default table unchanged, invariants and strength order at each stakes
+node design/tests/first-session.mjs   # a first visit played through the real interface in headless Chromium
+                                      # (serve the folder on port 4301 first; needs the playwright package)
 ```
 
 ## Android app

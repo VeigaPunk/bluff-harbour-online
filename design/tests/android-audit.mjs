@@ -21,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 
 const PKG = 'io.github.veigapunk.bluffharbour';
 const PUBLIC_SITE = 'https://veigapunk.github.io/bluff-harbour-online/';
@@ -36,7 +36,7 @@ for (let i = 2; i < process.argv.length; i += 2) {
   args[process.argv[i].slice(2)] = process.argv[i + 1];
 }
 const SITE = new URL(args.site || PUBLIC_SITE).href;
-const OUT = args.out || `/tmp/bh-android-audit-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+const OUT = args.out || join(tmpdir(), `bh-android-audit-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 mkdirSync(OUT, { recursive: true });
 const only = args.only ? args.only.split(',') : null;
 

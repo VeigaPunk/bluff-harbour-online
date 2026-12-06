@@ -2,6 +2,24 @@
 
 Only checks that actually ran are recorded here. Date: 2026-12-02, after the stronger computer players and the lobby. Studio workspace game `4358f694-dec5-4c7f-b25b-fb8d4433220f`; public site https://veigapunk.github.io/bluff-harbour-online/. Sections marked with an earlier state were not re-run.
 
+## Concept polish pass (2026-12-06; local checks only)
+What changed: a first-table card on the first Play (three rule lines and the table stakes; your own turn clock waits while it is open, the bots play on), tips at your dice, the slate and the picker until your first move; table stakes Greenhorn / Harbour / Veteran (opt-in, Harbour unchanged; solo tables); a why line under each reveal's verdict (bid, what the cups held with wild ones apart, who loses, and the Old Salt's move when you were the caller or the bidder); a decisions review on the result screen; a held beat (70 ms call, 100 ms exact) before the cups lift, a whole-table trauma shake that the seat plates follow, an exposure flare or dip when the count settles; hurrying a reveal with a tap, Space or the Next button; sounds scheduled from the renderer's own reveal timeline (lifts counted per seat that rolled); a guest's own move shown at once on its plate while the picker waits for the host; a screen-reader line on your turn; larger rule text; reduced motion stops every shake and flash; a short room reverb on the effects and seat voices panned by table position.
+
+Baseline before any edit: `node design/tests/harness.mjs` → PASS (max call 3.32 ms); `node design/tests/room.mjs` → 145 passed, 0 failed.
+
+After the last edit:
+- `node --check` on `client.js`, `logic.js`, `src/render.js`, `src/audio.js`, `design/tests/first-session.mjs`, `design/tests/stakes.mjs` → all ok. `grep -nE "Math\.random|Date\.now|import |require\(" logic.js` → nothing.
+- `node design/tests/harness.mjs` → `PASS — all invariants held across the full sweep.`, output identical to the baseline apart from the timing line (max call 3.76 ms, limit 50 ms).
+- `node design/tests/room.mjs` → 145 passed, 0 failed.
+- `node design/tests/stakes.mjs` (new) → 322 passed, 0 failed: stakes values accepted and refused (`bogus`, `__proto__`, `toString`, `constructor`, numbers, empty); the default table and `stakes: 'harbour'` keep `state.rules` to `onesWild`/`exactCall` only; 300 Greenhorn/Veteran games over 2–6 seats and three human policies keep rising bids, never-increasing dice, no turn on an out seat, one survivor; slowest call under 50 ms. Advisor win share at 4 seats on 1000 fixed seeds each: Greenhorn 53.0 %, Harbour 24.8 %, Veteran 16.8 %.
+- Default-table equivalence (scratch script against `git show HEAD:logic.js`): 800 games (2–6 seats, both rule sets, four human policies, without stakes and with `'harbour'`), 670604 states compared after every tick and action → 0 differing games.
+- Stakes measured with a scratch rig, 1000 seeded games per cell, ones wild, advisor / a simple "call above the expected count" player on the human seat: 2 seats 67.7 / 46.4 / 43.8 % and 63.2 / 64.4 / 63.7 %; 4 seats 53.0 / 24.8 / 16.8 % and 36.4 / 15.3 / 13.8 %; 6 seats 51.0 / 16.1 / 9.3 % and 31.5 / 5.5 / 4.0 % (Greenhorn / Harbour / Veteran). Heads-up, the simple player wins about 64 % at every stakes.
+- `node design/tests/first-session.mjs` (new; headless /usr/bin/chromium, local static server) at 960×540, at 390×844 with touch, at 960×540 with reduced motion (two seats) and at 960×540 with six seats and exact call: each PASS — Play opened the first-table card, Greenhorn on the card re-dealt the table (`rules.stakes` greenhorn; the six-seat run kept Harbour), the tips showed and cleared on the first move, a reveal hurried by the Next button showed its verdict 300–460 ms after the press, a Liar! call put an offset on the seat plates for 16 frames from about 90 ms (none with reduced motion), the session reached the result screen with the review, `runSelfTests()` all seven pass, 0 page errors, and the only failed requests were `/motion-api/` assets and the undistributed `assets-src/music/` tracks. At six seats the why line sits between the side seats' counted dice. Also run before the last audio and wording changes at 844×390 touch with three seats (PASS); an earlier six-seat exact run showed a correct spot on as "Spot on needs exactly 1 one … Everyone else loses a die."
+- Keyboard and entry paths (scratch script): Enter on the title deals and focuses "Deal me in"; Enter closes the card and stores `arcade.bluff-harbour.intro` = 1; a second visit gets no card; `__omGame.sendAction` from the title starts a table without the card; Escape closes it.
+- Overflow audit of How to Play, setup and the first-table card at 960×540 and 844×390 touch: nothing outside the stage, no screen scrolls.
+- Screenshots and reveal frames were kept outside the repository.
+- Not run this pass: Studio validate / simulate / playtest / cover, the APK build, any lobby (the guest's pending move, stakes in a lobby), a real phone. Not seen in a capture: the warm flare on a correct spot on and the dark dip when you lose a die (code paths ran without errors). Sound (reverb, panning, timing) was not listened to.
+
 ## Rules harness (Node, local)
 `node design/tests/harness.mjs` → exit 0, `PASS — all invariants held across the full sweep.`
 - 5322 complete games, 0 aborted; seats 2:1054 · 3:1058 · 4:1082 · 5:1066 · 6:1062; rule mixes plain/call 1335 · wild/call 1347 · plain/exact 1325 · wild/exact 1315; human policies auto 1367 · random 1375 · always-call 1366 · idle 1358, including multi-human tables.
@@ -90,9 +108,11 @@ Public release: https://github.com/VeigaPunk/bluff-harbour-online/releases/tag/v
 1. On a phone held upright the 960×540 stage letterboxes small; landscape is the intended orientation.
 2. The bot play-out after you are knocked out happens instantly, so you do not watch the final rounds between bots.
 3. Exact-call misses where more dice were found than bid colour the slate count brass, not red.
-4. The bots are now about as strong as the advisor: following the Old Salt gives roughly fair share, and there is no difficulty setting.
+4. The bots play about as well as the advisor at the default Harbour stakes. Table stakes (Greenhorn, Veteran) change that for solo tables only; a lobby table always plays Harbour, and heads-up a simple "call above the expected count" player still beats the single bot about 64 % of the time at every stakes.
 5. The turn clock (30 s) is not configurable from the setup screen.
 6. The open music panel covers the right-hand seat plates until it is closed (Escape or a click outside).
 7. A looped short piece restarts with a brief gap (plain HTML audio element).
 8. The four RuneScape tracks are third-party recordings: they are kept out of git and out of the public repository, so the public site plays only the two included pieces and logs 404s for the others.
 9. Lobby: the host must stay online (no host migration), the host's browser holds every seat's dice, and there is no relay server of our own.
+10. The first-table card holds your turn clock while it is open; with the card open and nobody touching it, a solo table waits at your first turn. Any move, Enter, Space, Escape or "Deal me in" closes it (an automated playtest that only watches will see the table stop there).
+11. On a six-seat table the why line can cover a lifted cup on your side; the counted dice stay visible.

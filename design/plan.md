@@ -47,7 +47,7 @@ Lobby for real people: create a lobby, share the link, up to six people at one t
 Not this time: public matchmaking, accounts, chat, host migration, a relay server of our own, pass-and-play cover screen.
 
 ## Difficulty plan
-Difficulty is the number and temperament of bots; three bots (four seats) is the default table. The result screen ranks your finishing place.
+Difficulty is the number and temperament of bots; three bots (four seats) is the default table. The result screen ranks your finishing place. **Table stakes** [decision, opt-in]: Greenhorn, Harbour (the default, unchanged) or Veteran bend how loosely the same bots pick among their scored moves (`config.stakes` in `logic.js`); they are chosen on the setup screen and on the first-table card, and apply to solo tables (a lobby table always plays Harbour).
 
 ## Brief changes
 - The brief describes a room game for real people. The Studio offers no sanctioned room path for this game, so the workspace game stays the solo table and room play ships as a serverless lobby on the static site.

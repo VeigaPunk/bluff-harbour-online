@@ -17,6 +17,7 @@ export ANDROID_HOME
 if [ -z "${JAVA_HOME:-}" ] && [ -d /usr/lib/jvm/java-21-openjdk ]; then JAVA_HOME=/usr/lib/jvm/java-21-openjdk; fi
 [ -n "${JAVA_HOME:-}" ] && export JAVA_HOME && PATH="$JAVA_HOME/bin:$PATH"
 [ -d "$ANDROID_HOME/platforms/android-36" ] || { echo "Android SDK platform 36 not found under $ANDROID_HOME" >&2; exit 1; }
+# shellcheck disable=SC2012 # build-tools directories are version numbers
 bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
 [ -x "$bt/apksigner" ] || { echo "Android build-tools (apksigner) not found under $ANDROID_HOME/build-tools" >&2; exit 1; }
 
