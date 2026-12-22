@@ -2,7 +2,7 @@
 
 Liar's dice at a dockside tavern table. Play alone against computer players, or open a lobby and send the link to friends.
 
-**[Play in the browser](https://veigapunk.github.io/bluff-harbour-online/)** · **[Download the Android app (APK)](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)** · [Latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest)
+**[Play in the browser](https://veigapunk.github.io/bluff-harbour-online/)** · **[Download the Android app (APK)](https://github.com/VeigaPunk/bluff-harbour-online/raw/downloads/bluff-harbour.apk)** · [Latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest)
 
 ![A reveal at the table: the cups are up, the matching dice glow, and the line under the verdict says what the cups held and who loses a die](docs/reveal.webp)
 
@@ -33,7 +33,7 @@ Everyone rolls five dice under a cup and sees only their own. On your turn, rais
 
 ## Android app
 
-**[Download bluff-harbour.apk](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk)**: one tap on the phone downloads the app from the [latest release](https://github.com/VeigaPunk/bluff-harbour-online/releases/latest); open the file to install it. Nothing has to be built and no computer is needed. It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the [download page](https://veigapunk.github.io/bluff-harbour-online/app/) walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
+**[Download bluff-harbour.apk](https://github.com/VeigaPunk/bluff-harbour-online/raw/downloads/bluff-harbour.apk)**: one tap on the phone downloads the app from the [`downloads` branch](https://github.com/VeigaPunk/bluff-harbour-online/tree/downloads); open the file to install it. Nothing has to be built and no computer is needed. It needs Android 8.0 or later. The app is not in the Play Store, so Android asks you to allow installs from your browser the first time; the [download page](https://veigapunk.github.io/bluff-harbour-online/app/) walks through it and lists the signing certificate's fingerprint for anyone who wants to check the file.
 
 The app is the same game full-screen in landscape. Invite links created in the app point at the website, so anyone can open them. If you have the app and open an invite link in your phone's browser, the join screen offers **Open in the Android app**.
 

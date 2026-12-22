@@ -435,7 +435,7 @@ section('Android app page links (app/links.js)');
   check(PACKAGE === 'io.github.veigapunk.bluffharbour', 'the intent names the app id from android/app/build.gradle.kts');
   check(openAppHref('K7MP2Q', FIREFOX, back) === schemeLink('K7MP2Q') && schemeLink('K7MP2Q') === 'bluffharbour://join?room=K7MP2Q', 'other Android browsers get the plain deep link');
   check(openAppHref('K7MP2Q', DESKTOP, back) === 'bluffharbour://join?room=K7MP2Q', 'desktop browsers get the plain deep link');
-  check(APK_URL === 'https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk', 'download points at the latest public release asset');
+  check(APK_URL === 'https://github.com/VeigaPunk/bluff-harbour-online/raw/downloads/bluff-harbour.apk', 'download points at the public downloads branch');
 }
 
 console.log(`${passes} passed, ${failures} failed`);

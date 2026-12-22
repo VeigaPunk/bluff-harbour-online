@@ -223,3 +223,4 @@ cp "$apk" "$tmp/asset/bluff-harbour.apk"
 gh release create "$tag" "$tmp/asset/bluff-harbour.apk" -R "$repo" --target main \
   --title "Bluff Harbour $version" --notes-file "$notes" --latest
 echo "Download: https://github.com/$repo/releases/latest/download/bluff-harbour.apk"
+echo "Now replace bluff-harbour.apk on the downloads branch: the README and the download page link there."
