@@ -1,5 +1,5 @@
 // Bluff Harbour — procedural dockside tavern audio.
-// Contract (design/lanes.md): createAudio({ library }) -> { unlock, setMuted, isMuted, sfx, music, setIntensity }.
+// Contract (design/lanes.md): createAudio({ library }) -> { unlock, setMuted, isMuted, sfx, music, setIntensity, sleep }.
 // Every sound is synthesized with Web Audio; four recorded sounds replace their synth once they decode. No globals at import time.
 // All public calls are defensive: before unlock(), without an AudioContext, or while muted they
 // simply do nothing. Unknown sfx names are ignored.
@@ -124,7 +124,8 @@ export function createAudio({ library = false } = {}) {
   let synthActive = false;
   let loopNodes = null;
   let loopPaused = false;
-  let recordingsStarted = false;
+  let asleep = false;
+  const requested = new Set();
   const recordings = Object.create(null);
   let timer = null;
   let step = 0;
@@ -155,6 +156,26 @@ export function createAudio({ library = false } = {}) {
         const p = ctx.resume();
         if (p && typeof p.catch === 'function') p.catch(function () {});
       }
+    } catch (e) { /* ignore */ }
+  }
+
+  // Stops the audio device while nothing can sound (a hidden solo table); becoming visible again wakes it.
+  function sleep() {
+    try {
+      if (!ctx || asleep || typeof ctx.suspend !== 'function') return;
+      asleep = true;
+      const p = ctx.suspend();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) { /* ignore */ }
+  }
+
+  function wake() {
+    if (!asleep) { resumeContext(); return; }
+    asleep = false;
+    // Not through resumeContext(): the suspension may still be settling, with the state reading 'running'.
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
     } catch (e) { /* ignore */ }
   }
 
@@ -745,7 +766,7 @@ export function createAudio({ library = false } = {}) {
         pauseLoop();
         return;
       }
-      resumeContext();
+      wake();
       if (!musicOn || !musicActive) return;
       if (loopNodes) {
         if (loopPaused) resumeLoop();
@@ -822,11 +843,15 @@ export function createAudio({ library = false } = {}) {
     } catch (e) { /* ignore */ }
   }
 
+  // Each recording is fetched once. The shanty loop waits until it is wanted: it only plays when the soundtrack
+  // cannot, and it is by far the largest (0.5 MB, about 12 MB decoded).
   function loadRecordings() {
-    if (recordingsStarted || !ctx) return;
-    recordingsStarted = true;
-    const names = Object.keys(RECORDED_URLS);
-    for (let i = 0; i < names.length; i++) loadRecording(names[i], library ? RECORDED_URLS[names[i]] : recordedFile(names[i]));
+    if (!ctx) return;
+    for (const name of Object.keys(RECORDED_URLS)) {
+      if (requested.has(name) || (name === 'music' && !musicOn)) continue;
+      requested.add(name);
+      loadRecording(name, library ? RECORDED_URLS[name] : recordedFile(name));
+    }
   }
 
   // ---------- graph ----------
@@ -986,7 +1011,7 @@ export function createAudio({ library = false } = {}) {
   function sfx(name, pan) {
     const bus = sfxBus;
     try {
-      if (!ctx || muted || ctx.state === 'closed') return;
+      if (!ctx || muted || asleep || ctx.state === 'closed') return;
       if (typeof name !== 'string') return;
       if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
       const fn = SFX[name];
@@ -1017,6 +1042,7 @@ export function createAudio({ library = false } = {}) {
       }
       musicOn = want;
       if (!ctx) return;
+      loadRecordings();
       if (want) startMusic();
       else stopMusic();
     } catch (e) { /* never throw */ }
@@ -1044,5 +1070,5 @@ export function createAudio({ library = false } = {}) {
     } catch (e) { /* never throw */ }
   }
 
-  return { unlock: unlock, setMuted: setMuted, isMuted: isMuted, sfx: sfx, music: music, setIntensity: setIntensity };
+  return { unlock: unlock, setMuted: setMuted, isMuted: isMuted, sfx: sfx, music: music, setIntensity: setIntensity, sleep: sleep };
 }

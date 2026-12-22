@@ -10,7 +10,8 @@
 # It refuses (exit 1, reason on stderr) when:
 #   1. the APK is not signed for Android 8.0+ with the expected key: apksigner verify
 #      --min-sdk-version 26 must pass and the signing certificate's SHA-256 must be
-#      5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff. Updates install over
+#      f5614c40e6ff92c8e2e685bb64b405f605c950763aba5d24c3f00e0dfeaa27e2
+#      (1.1.2 and older: 5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff). Updates install over
 #      an old copy only when signed with the same key, so a different key must be caught here.
 #   2. the tag v<versionName> already exists on the public repository, either as a git tag or
 #      as a release. Releases are never overwritten or moved; bump versionName and rebuild.
@@ -30,7 +31,7 @@
 set -eu
 
 repo=${BLUFF_HARBOUR_PUBLIC_REPO:-VeigaPunk/bluff-harbour-online}
-expected_cert=5944d562776111266e7c676c3fd4eda1229994aac4218bb14a2c5fc1397adeff
+expected_cert=f5614c40e6ff92c8e2e685bb64b405f605c950763aba5d24c3f00e0dfeaa27e2
 
 usage() {
   echo "usage: tools/release-apk.sh [--dry-run] [APK]" >&2
@@ -179,8 +180,8 @@ cat >> "$notes" <<EOF
 3. When Android asks, allow your browser or file app to install unknown apps.
 4. Tap Install.
 
-Updates install over an existing copy because they are signed with the same key; there is no
-need to uninstall the old version first.
+Version 1.2.0 and later are signed with a new key. If you have 1.1.2 or older, uninstall it first;
+later updates install over 1.2.0.
 
 Invite links from friends open in the browser on Android 12 and later. To play in the app instead,
 tap "Open in the Android app" on the join screen, or tap Join lobby in the app and type the

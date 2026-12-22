@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -38,8 +39,9 @@ import java.util.regex.Pattern;
 /**
  * One full-screen WebView showing the game's bundled web files at https://appassets.androidplatform.net/.
  *
- * Back sends the app to the background (like Home) and never unloads the page, so a live table is never dropped by
- * a stray back press; the game's own buttons leave tables. A deep link while a table or lobby is live asks first.
+ * Back is the page's to answer first (it closes a panel, returns to the menu before, or opens the table menu); what it
+ * does not take, on the title or in a lobby, sends the app to the background like Home. Neither ever unloads the page,
+ * so a live table is never dropped by a stray back press; the game's own buttons leave tables. A deep link while a table or lobby is live asks first.
  * While the page reports a lobby or table, {@link RoomService} keeps its connections alive after the player
  * switches apps (Android 15+ cuts a background app's network).
  */
@@ -52,6 +54,11 @@ public final class MainActivity extends Activity {
             + "var r=g.getRoom();return r.kind==='solo'?'':r.kind+' '+(r.code||'');}catch(e){return '';}})()";
     /** The probe's answer, kept only when it is a known room state. */
     private static final Pattern ROOM_STATE = Pattern.compile("^(host|guest) [A-Z2-9]{0,6}$");
+    /** Longer than src/net.js needs to finish (or give up on) opening or joining a room. */
+    private static final long SETTLE_MS = 90_000;
+
+    /** Offers the page one Back press; true when the page used it. */
+    private static final String BACK = "(function(){try{return window.__omGame.back()===true;}catch(e){return false;}})()";
 
     private WebView webView;
     private WebViewAssetLoader assets;
@@ -59,15 +66,22 @@ public final class MainActivity extends Activity {
     /** The current "kind code", or "" when no service should run. */
     private String room = "";
 
+    /** Whether the page's last answer named a room (also while the room's service could not start). */
+    private boolean pageInRoom;
+    /** When the activity stopped being visible (uptime ms), or 0 while it is visible. */
+    private long hiddenSince;
+
     /**
-     * Polls the page for its room every two seconds. It keeps running while the activity is in the background: that
-     * is exactly when the room's service has to be kept alive or stopped.
+     * Polls the page for its room every two seconds. It keeps running while the activity is in the background and the
+     * page is in a room: that is exactly when the room's service has to be kept alive or stopped. A hidden page
+     * outside a room cannot enter one, so once a join under way has settled the poll rests until {@link #onStart}.
      */
     private final Runnable watchRoom = new Runnable() {
         @Override
         public void run() {
             if (webView != null) webView.evaluateJavascript(ROOM_PROBE, MainActivity.this::onRoomState);
-            handler.postDelayed(this, 2000);
+            boolean rest = hiddenSince != 0 && !pageInRoom && SystemClock.uptimeMillis() - hiddenSince > SETTLE_MS;
+            if (!rest) handler.postDelayed(this, 2000);
         }
     };
 
@@ -84,13 +98,12 @@ public final class MainActivity extends Activity {
 
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> moveTaskToBack(true));
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
 
         String invite = Invite.roomCode(getIntent());
         if (Invite.MALFORMED.equals(invite)) refuseInvite();
         webView.loadUrl(pageUrl(invite));
-        handler.post(watchRoom);
     }
 
     /**
@@ -246,6 +259,7 @@ public final class MainActivity extends Activity {
                 && json.charAt(0) == '"' && json.charAt(json.length() - 1) == '"'
                 ? json.substring(1, json.length() - 1) : "";
         if (!ROOM_STATE.matcher(state).matches()) state = "";
+        pageInRoom = !state.isEmpty();
         if (state.equals(room)) return;
         if (state.isEmpty()) {
             room = "";
@@ -261,11 +275,23 @@ public final class MainActivity extends Activity {
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
     }
 
+    private void goBack() {
+        if (webView == null) {
+            moveTaskToBack(true);
+            return;
+        }
+        webView.evaluateJavascript(BACK, taken -> {
+            if (!"true".equals(taken) && !isFinishing()) moveTaskToBack(true);
+        });
+    }
+
+    // Lint cannot see that newer versions are served by the callback registered in onCreate.
+    @SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
         // Android 12L and older; 13+ uses the OnBackInvokedCallback registered in onCreate.
-        moveTaskToBack(true);
+        goBack();
     }
 
     private void hideSystemBars() {
@@ -296,6 +322,20 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        hiddenSince = 0;
+        handler.removeCallbacks(watchRoom);
+        handler.post(watchRoom);
+    }
+
+    @Override
+    protected void onStop() {
+        hiddenSince = SystemClock.uptimeMillis();
+        super.onStop();
     }
 
     @Override

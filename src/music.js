@@ -289,6 +289,7 @@ ${hasIntro ? `    <p class="mp-group" id="mp-g-intro">Title screen</p>
   // timeupdate fires about four times a second: the times are rewritten only when the shown second changes.
   const setClock = (el, s) => { const c = clock(s); if (el.textContent !== c) el.textContent = c; };
   function paintTime() {
+    if (!open) return; // every element below sits in the closed panel; opening it paints them
     const d = duration(), t = posOf(D());
     setClock(elapsed, t); setClock(total, d);
     if (!seeking) seek.value = d > 0 ? Math.round((t / d) * 1000) : 0;
@@ -332,6 +333,7 @@ ${hasIntro ? `    <p class="mp-group" id="mp-g-intro">Title screen</p>
     if (v === open) return;
     open = v;
     panel.hidden = !v;
+    paintTime();
     mount.classList.toggle('mp-open', v);
     openBtn.setAttribute('aria-expanded', String(v));
     openBtn.setAttribute('aria-label', v ? 'Hide playlist' : 'Show playlist');
@@ -385,6 +387,8 @@ ${hasIntro ? `    <p class="mp-group" id="mp-g-intro">Title screen</p>
       scene = s;
       if (active === s) emit(); else switchTo(s);
     },
+    // Closes the playlist panel; false when it was not open.
+    closePanel() { const was = open; setOpen(false); return was; },
     toggle() { if (playing()) stop(); else start(); },
     play: start,
     pause() { stop(); },

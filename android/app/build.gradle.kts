@@ -7,7 +7,8 @@ plugins {
 }
 
 // The game's runtime files, taken from the checkout this project sits in. Only files tracked by git are
-// bundled: untracked local files (for example private MP3s in assets-src/music/) never reach the APK.
+// bundled: untracked local files (for example private MP3s in assets-src/music/) never reach the APK. Source maps
+// (only developer tools read them) stay out too.
 val webPaths = listOf("index.html", "client.js", "logic.js", "style.css", "music.css", "src", "vendor", "assets-src")
 
 abstract class BundleWebFiles : DefaultTask() {
@@ -28,7 +29,7 @@ abstract class BundleWebFiles : DefaultTask() {
             .start()
         val listing = ByteArrayOutputStream().also { git.inputStream.copyTo(it) }.toString(Charsets.UTF_8)
         if (git.waitFor() != 0) throw GradleException("git ls-files failed in $root; the web files are taken from a git checkout")
-        val files = listing.split('\u0000').filter { it.isNotEmpty() }
+        val files = listing.split('\u0000').filter { it.isNotEmpty() && !it.endsWith(".map") }
         if ("index.html" !in files) throw GradleException("index.html is not tracked by git in $root")
         val out = outputDir.get().asFile
         out.deleteRecursively()
@@ -72,8 +73,8 @@ android {
         // runs the Play-updated Chromium WebView with ES modules, WebRTC data channels and WebViewAssetLoader.
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.1.2"
+        versionCode = 6
+        versionName = "1.2.0"
         buildConfigField("String", "PUBLIC_URL", "\"$publicUrl\"")
         manifestPlaceholders["publicHost"] = publicUri.host
         manifestPlaceholders["publicPath"] = publicPath

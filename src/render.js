@@ -1420,9 +1420,8 @@ export function createRenderer(g) {
   function deviceScale() {
     if (typeof g.getTransform !== 'function') return 2;
     const m = g.getTransform();
-    const s = Math.hypot(m.a, m.b);
-    // Quantise so tiny resize jitter does not trigger rebuilds.
-    return Math.max(1, Math.min(4, Math.round(s * 4) / 4));
+    // Exact, not rounded: the backdrop then copies pixel for pixel, which is faster and sharper than resampling it.
+    return Math.max(1, Math.min(4, Math.hypot(m.a, m.b)));
   }
 
   function ensureCache() {
@@ -1835,7 +1834,8 @@ export function createRenderer(g) {
   function drawScene(view, now, dt, hud) {
     ensureCache();
     if (state.cache) {
-      g.drawImage(state.cache, 0, 0, STAGE.w, STAGE.h);
+      // Sized from the bitmap (its edges are rounded up to whole pixels), so the copy stays 1:1.
+      g.drawImage(state.cache, 0, 0, state.cache.width / state.cacheScale, state.cache.height / state.cacheScale);
     } else {
       drawWall(g);
       drawWindow(g);
@@ -1993,6 +1993,20 @@ export function createRenderer(g) {
     return { settled: Math.max(0, last + 40 - now), flies: Number.isFinite(firstFlight) ? Math.max(0, firstFlight - now) : Math.max(0, last + 40 - now) };
   }
 
+  // Whether something quicker than the room's slow ambience (sea, flames, turn glow) is on screen or due, so the
+  // caller must draw every frame. While this is false a lower frame rate looks the same.
+  function animating(nowMs) {
+    const now = Number.isFinite(nowMs) ? nowMs : clockNow();
+    if (state.pending.length || state.flights.length || state.particles.length || state.kicks.length) return true;
+    if (state.trauma > 0 || now < state.busyUntil || now < state.shakeUntil) return true;
+    if (state.tumble && now < state.tumble.start + 420) return true;
+    if (state.slateFx && now < Math.max(state.slateFx.flashUntil, state.slateFx.shakeUntil)) return true;
+    if (state.verdict && now < state.verdict.at + 420) return true;
+    for (const pulse of state.pulses.values()) if (now < pulse.until) return true;
+    for (const at of state.outAt.values()) if (now < at + 450) return true;
+    return false;
+  }
+
   // The frame offset this frame (stage px), so the DOM seat plates can move with the table.
   const shakeOut = { x: 0, y: 0 };
   function shake() {
@@ -2007,6 +2021,6 @@ export function createRenderer(g) {
     state.pending.push({ event: event, view: view || state.lastView });
   }
 
-  return { onEvent: onEvent, draw: draw, revealBusy: revealBusy, skipReveal: skipReveal, shake: shake };
+  return { onEvent: onEvent, draw: draw, revealBusy: revealBusy, skipReveal: skipReveal, animating: animating, shake: shake };
 }
 

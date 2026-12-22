@@ -23,11 +23,14 @@ const $ = id => document.getElementById(id);
 // replaces DOM nodes, and screen readers (and UI tests) see the controls come and go under them.
 const setText = (el, t) => { t = String(t); if (el.textContent !== t) el.textContent = t; };
 const setHidden = (el, h) => { if (el.hidden !== h) el.hidden = h; };
+const setPressed = (el, p) => { if (el.getAttribute('aria-pressed') !== String(p)) el.setAttribute('aria-pressed', String(p)); };
 const setDisabled = (el, d) => { if (el.disabled !== d) el.disabled = d; };
 // Markup is compared with what was last written (innerHTML reads back serialized, not as written).
 const written = new WeakMap();
 const setHTML = (el, html) => { if (written.get(el) !== html) { written.set(el, html); el.innerHTML = html; } };
-const stage = $('stage'), canvas = $('game'), g = canvas.getContext('2d');
+const stage = $('stage'), canvas = $('game');
+// Every frame starts with the opaque backdrop, so the canvas needs no alpha channel to blend with the page.
+const g = canvas.getContext('2d', { alpha: false });
 const RANKS = ['Harbour Master', 'First Mate', 'Bosun', 'Deckhand', 'Galley Hand', 'Landlubber'];
 const ORD = n => n + (n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th');
 
@@ -57,7 +60,7 @@ const ctx = { tick: 0, now: 0, random: mulberry(freshSeed()) };
 // The stage fits inside the safe area (display cut-outs, rounded corners). While a text field has focus and an
 // on-screen keyboard shrinks the viewport (the layout viewport or only the visual one), the stage keeps its size and
 // slides so the field stays in view; it settles back when the keyboard closes.
-let pxScale = 1, steady = null;
+let pxScale = 1, steady = null, redraw = true; // redraw: resizing cleared the canvas
 const frameEl = $('frame');
 const insetProbe = document.createElement('div');
 insetProbe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;'
@@ -85,7 +88,7 @@ function fit() {
   stage.style.transform = `translate(${x}px,${y}px) scale(${s})`;
   Object.assign(canvas.style, { left: x + 'px', top: y + 'px', width: Math.round(960 * s) + 'px', height: Math.round(540 * s) + 'px' });
   const ps = Math.max(1, Math.min(3, s * (devicePixelRatio || 1)));
-  if (ps !== pxScale || canvas.width !== Math.round(960 * ps)) { pxScale = ps; canvas.width = Math.round(960 * ps); canvas.height = Math.round(540 * ps); }
+  if (ps !== pxScale || canvas.width !== Math.round(960 * ps)) { pxScale = ps; canvas.width = Math.round(960 * ps); canvas.height = Math.round(540 * ps); redraw = true; }
 }
 addEventListener('resize', fit);
 window.visualViewport?.addEventListener('resize', fit);
@@ -128,16 +131,22 @@ let pending = null;
 // First table: 0 never dealt in, 1 the card was read (tips show until your first move), 2 the lesson is done.
 let intro = Number(store.get('intro', 0)) || 0, introOpen = false;
 
+// What lies over the table: null, 'menu' (the table menu) or 'help' (How to Play, opened from the menu). The screen
+// stays 'table' underneath: a solo table waits, a lobby table plays on.
+let overlay = null, closeArmed = false;
+
 const SCREENS = ['title', 'setup', 'howto', 'result', 'lobby', 'join', 'notice'];
 function setScreen(name) {
+  setOverlay(null);
   screen = name;
   stage.dataset.screen = name;
   for (const id of SCREENS) $(id).hidden = id !== name;
   const table = name === 'table' || name === 'result';
   $('seats').hidden = !table;
-  if (!table) { $('picker').hidden = true; $('btn-continue').hidden = true; $('callout').hidden = true; $('why').hidden = true; closeIntro(false); }
+  if (name !== 'table') $('callout').hidden = true;
+  if (!table) { $('picker').hidden = true; $('btn-continue').hidden = true; $('why').hidden = true; closeIntro(); }
   updateTips();
-  if (name === 'title') showRecord($('title-record'));
+  if (name === 'title') { showRecord($('title-record')); paintResume(); }
 }
 
 // ---------- sessions ----------
@@ -171,6 +180,94 @@ function startTable() {
   ctx.tick = state.tick || 0;
   enterTable();
 }
+
+// ---------- the solo table outlives the page ----------
+// A solo table is saved whenever something happens at it, so leaving it, a closed tab or Android reclaiming the app
+// loses nothing: the title offers it again until it is played out or a new table is dealt. The dice yet to be rolled
+// are not part of it (a resumed table draws fresh randomness).
+const SAVE_VERSION = 1;
+function saveTable() {
+  if (session !== solo || !state) return;
+  store.set('table', state.phase === 'over' ? null : { v: SAVE_VERSION, state, tally, decisions });
+}
+// The saved table, or null when there is none or this version cannot play it on (checked on a copy).
+function savedTable() {
+  const t = store.get('table', null);
+  if (!t || t.v !== SAVE_VERSION || !t.tally || !Array.isArray(t.decisions)) return null;
+  try {
+    const s = JSON.parse(JSON.stringify(t.state)), sctx = { tick: s.tick + 1, now: 0, random: mulberry(1) };
+    const v = L.viewFor(s, SELF, sctx);
+    if ((v.phase !== 'bidding' && v.phase !== 'reveal') || v.you < 0 || !(v.seats[v.you].count > 0 || v.phase === 'reveal')) return null;
+    L.viewFor(L.applyAction(s, null, { type: 'tick' }, sctx), SELF, sctx);
+    return t;
+  } catch { return null; }
+}
+function resumeTable() {
+  const t = savedTable();
+  if (!t) { paintResume(); return; }
+  leaveRoom();
+  ctx.random = mulberry(freshSeed());
+  state = t.state; ctx.tick = state.tick; ctx.now = ctx.tick * 100;
+  enterTable();
+  // Showing the round again counted its moves a second time; the saved account is the right one.
+  tally = t.tally; decisions = t.decisions;
+  saveTable();
+  if (intro < 1) openIntro();
+}
+function paintResume() {
+  const t = savedTable();
+  $('resume').hidden = !t;
+  if (t) $('resume').textContent = `Resume round ${t.state.round}`;
+  $('start').textContent = t ? 'New table' : 'Play';
+  $('start').classList.toggle('brass', !t); $('start').classList.toggle('ghost', !!t);
+}
+const focusTitle = () => ($('resume').hidden ? $('start') : $('resume')).focus({ preventScroll: true });
+
+// ---------- table menu ----------
+const MENU_TEXT = {
+  solo: ['The table waits', 'Nobody bids until you are back.', 'Leave, and your table is kept: resume it from the title.', 'Leave table'],
+  host: ['Table menu', 'The table plays on while this is open.', 'You host this table. Closing it ends the game for everyone.', 'Close table'],
+  guest: ['Table menu', 'The table plays on while this is open.', 'If you leave, the house plays your seat. Join the same room again to take it back.', 'Leave table'],
+};
+function setOverlay(o) {
+  if (overlay === o) return;
+  const was = overlay;
+  overlay = o; closeArmed = false;
+  $('tablemenu').hidden = o !== 'menu'; $('howto').hidden = o !== 'help';
+  $('picker').inert = $('hud').inert = $('btn-continue').inert = !!o;
+  if (o === 'menu') {
+    const [title, text, note, leave] = MENU_TEXT[session.kind];
+    $('tm-title').textContent = title; $('tm-text').textContent = text; $('tm-note').textContent = note; $('tm-leave').textContent = leave;
+    (was === 'help' ? $('tm-how') : $('tm-back')).focus({ preventScroll: true });
+  } else if (o === 'help') $('how-back').focus({ preventScroll: true });
+  updateTips();
+}
+function openMenu() { if (screen === 'table' && !introOpen) setOverlay('menu'); }
+function leaveTable() {
+  // Closing a hosted table ends it for everyone: ask once more, in place.
+  if (session.kind === 'host' && !closeArmed) {
+    closeArmed = true;
+    $('tm-leave').textContent = 'Yes, close it'; $('tm-note').textContent = 'Close the table for everyone? Press again to confirm.';
+    return;
+  }
+  toTitle();
+}
+// One step back (Escape, and Back in the Android app). False when there is nowhere to go back to, or when going back
+// would drop a lobby: the app then goes to the background, like Home.
+function goBack() {
+  if (ost.closePanel()) return true;
+  if (introOpen) { closeIntro(); return true; }
+  if (screen === 'table') { if (overlay === 'help') setOverlay('menu'); else if (overlay) setOverlay(null); else openMenu(); return true; }
+  if (screen === 'result' && !inRoom()) { toTitle(); return true; }
+  const button = { howto: 'how-back', setup: 'setup-back', join: 'join-back', notice: 'notice-ok' }[screen];
+  if (button) $(button).click();
+  return !!button;
+}
+$('btn-menu').addEventListener('click', () => { audio.sfx('click'); openMenu(); });
+$('tm-back').addEventListener('click', () => { audio.sfx('click'); setOverlay(null); });
+$('tm-how').addEventListener('click', () => { audio.sfx('click'); setOverlay('help'); });
+$('tm-leave').addEventListener('click', () => { audio.sfx('click'); leaveTable(); });
+
 // Shared by every session: a freshly dealt table (only the newest round's events animate).
 function enterTable() {
   clearTimeout(resultTimer); sawOver = false; clearCues(); clearPending();
@@ -234,6 +331,7 @@ function refresh() {
   if (myTurn() && view.advice) turnInfo = { round: view.round, bid: view.bid, advice: view.advice };
   updateTips();
   if (view.phase === 'over' && !sawOver) { sawOver = true; scheduleResult(); }
+  if (fresh.length) saveTable();
 }
 
 // The renderer's reveal timeline (src/render.js revealSchedule): cups lift one after another after the call's held
@@ -409,7 +507,7 @@ function onEvent(e, quiet, playout = false) {
 }
 
 function updateHud() {
-  setText($('hud-round'), `Round ${view.round} \u00b7 ${view.totalDice} dice on the table`);
+  setText($('hud-round'), `Round ${view.round} \u00b7 ${view.totalDice} dice in play`);
   const r = [view.rules.onesWild ? '<b>Ones wild</b> \u00b7 bid ones at half' : 'Ones not wild'];
   if (view.rules.exactCall) r.push('<b>Exact call</b>');
   const st = STAKES[view.rules.stakes];
@@ -498,7 +596,7 @@ function paintPicker() {
   const mine = myTurn();
   $('picker').classList.toggle('waiting', !mine);
   setText($('qty-val'), pick.qty);
-  faceBtns.forEach((b, i) => { const f = i + 1; setDisabled(b, !mine || !faceSelectable(f)); b.classList.toggle('sel', f === pick.face); b.classList.toggle('wild', f === 1 && view.rules.onesWild); });
+  faceBtns.forEach((b, i) => { const f = i + 1; setDisabled(b, !mine || !faceSelectable(f)); b.classList.toggle('sel', f === pick.face); setPressed(b, f === pick.face); b.classList.toggle('wild', f === 1 && view.rules.onesWild); });
   setText($('pk-hint'), pickHint());
   setDisabled($('qty-down'), !mine || pick.qty - 1 < minQty(pick.face));
   setDisabled($('qty-up'), !mine || pick.qty + 1 > view.totalDice);
@@ -558,7 +656,7 @@ $('btn-call').addEventListener('click', doCall);
 $('btn-exact').addEventListener('click', doExact);
 $('btn-advice').addEventListener('click', askAdvice);
 $('btn-continue').addEventListener('click', doContinue);
-stage.addEventListener('wheel', e => { if (screen === 'table') { e.preventDefault(); stepQty(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
+stage.addEventListener('wheel', e => { if (screen === 'table' && !overlay) { e.preventDefault(); stepQty(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
 
 function updateClock(frac) {
   if (!myTurn()) return;
@@ -598,7 +696,7 @@ function firstMove() {
 const tipRaise = $('tip-pick').innerHTML;
 const tipOpen = 'Your move: choose how many and which face, then <b>Bid</b> to open the bidding. Stuck? Ask the Old Salt.';
 function updateTips() {
-  const on = intro === 1 && !introOpen && screen === 'table' && !!view && view.you >= 0 && view.phase === 'bidding' && view.seats[view.you]?.count > 0;
+  const on = intro === 1 && !introOpen && !overlay && screen === 'table' && !!view && view.you >= 0 && view.phase === 'bidding' && view.seats[view.you]?.count > 0;
   const mine = on && myTurn();
   setHidden($('tip-dice'), !on || mine);
   setHidden($('tip-slate'), !on || mine || !view.bid);
@@ -721,6 +819,7 @@ function buildSetup() {
     el.querySelector('.nm').textContent = b.name;
     el.querySelector('.tp').textContent = TEMPER_LABEL[b.temper] || b.temper;
     el.querySelector('.ds').textContent = TEMPER_BLURB[b.temper] || '';
+    el.setAttribute('aria-pressed', 'false');
     el.addEventListener('click', () => { settings.bots = (settings.bots === i + 1 && i > 0) ? i : i + 1; audio.sfx('pick'); paintSetup(); });
     root.append(el);
   });
@@ -728,7 +827,7 @@ function buildSetup() {
 }
 const TEMPER_BLURB = { cautious: 'Calls early, rarely bluffs.', bold: 'Pushes the bid high and dares you.', sly: 'Bids faces she does not hold.', steady: 'Plays the odds, little else.', reckless: 'Bluffs hard, calls late.' };
 function paintSetup() {
-  [...$('setup-bots').children].forEach((el, i) => el.classList.toggle('on', i < settings.bots));
+  [...$('setup-bots').children].forEach((el, i) => { const on = i < settings.bots; el.classList.toggle('on', on); el.setAttribute('aria-pressed', String(on)); });
   $('opt-wild').checked = settings.onesWild; $('opt-exact').checked = settings.exactCall;
   $('setup-go').textContent = `Sit down (${settings.bots + 1} seats)`;
   paintStakes($('setup-stakes'), $('setup-stakes-note'));
@@ -783,7 +882,7 @@ function toTitle() {
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   tableMusic = false; audio.music(false); ost.setScene('intro');
   view = null;
-  setScreen('title'); $('start').focus();
+  setScreen('title'); focusTitle();
 }
 
 function showNotice(title, text, retry) {
@@ -886,7 +985,7 @@ function roomEnded(r) {
   leaveRoom();
   if (reason === 'full') showNotice('The table is full', `Six people are already in this lobby. Ask the host to make room, or play solo.`);
   else if (reason === 'replaced') showNotice('Playing in another tab', 'You opened this table in another tab or window. Your seat moved there.');
-  else if (reason === 'version') showNotice('Different version', 'The host is running a different version of Bluff Harbour. Reload the page and try again.');
+  else if (reason === 'version') showNotice('Different version', 'The host is running a different version of Bluff Harbour. ' + (inApp ? 'Update the app and try again.' : 'Reload the page and try again.'));
   else if (reason === 'lost') showNotice('Could not join', 'The connection to the host closed before you got in. Try the link again.');
   else if (offline) showNotice('Connection lost', 'This device went offline, so it left the table. When you are back online, open the invite link again to take your seat back.');
   else showNotice('The host left', 'The table is closed. Thanks for playing!');
@@ -1032,11 +1131,12 @@ const gesture = () => audio.unlock();
 $('lobby-pair').hidden = !canLobby;
 $('app-link').hidden = inApp || inWorkspace || !canLobby;
 $('start').addEventListener('click', () => { gesture(); audio.sfx('click'); startTable(); if (intro < 1) openIntro(); });
+$('resume').addEventListener('click', () => { gesture(); audio.sfx('click'); resumeTable(); });
 $('btn-lobby').addEventListener('click', () => { gesture(); audio.sfx('click'); createLobby(); });
 $('btn-join').addEventListener('click', () => { gesture(); audio.sfx('click'); showJoin(true); });
 $('btn-setup').addEventListener('click', () => { gesture(); audio.sfx('click'); buildSetup(); setScreen('setup'); $('setup-go').focus(); });
 $('btn-how').addEventListener('click', () => { gesture(); audio.sfx('click'); setScreen('howto'); $('how-back').focus(); });
-$('how-back').addEventListener('click', () => { audio.sfx('click'); setScreen('title'); $('start').focus(); });
+$('how-back').addEventListener('click', () => { audio.sfx('click'); if (overlay) { setOverlay('menu'); return; } setScreen('title'); focusTitle(); });
 $('again').addEventListener('click', () => { audio.sfx('click'); if (session.kind === 'host') session.room.deal(); else startTable(); });
 $('res-setup').addEventListener('click', () => { audio.sfx('click'); buildSetup(); setScreen('setup'); });
 $('res-title-btn').addEventListener('click', () => { audio.sfx('click'); toTitle(); });
@@ -1061,17 +1161,16 @@ addEventListener('keydown', e => {
   if (k === 'n' || k === 'N') { ost.next(); return; }
   if (k === 'p' || k === 'P') { ost.toggle(); return; }
   if (screen === 'title') {
-    if (k === 'Enter' || k === ' ') { if (document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); $('start').click(); } }
+    if (k === 'Enter' || k === ' ') { if (document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); ($('resume').hidden ? $('start') : $('resume')).click(); } }
     return;
   }
-  if (screen === 'howto' && (k === 'Escape' || k === 'Enter')) { e.preventDefault(); $('how-back').click(); return; }
-  if (screen === 'setup' && k === 'Escape') { $('setup-back').click(); return; }
-  if (screen === 'notice' && k === 'Escape') { $('notice-ok').click(); return; }
+  if (k === 'Escape') { if (goBack()) e.preventDefault(); return; }
+  if (screen === 'howto' && k === 'Enter') { e.preventDefault(); $('how-back').click(); return; }
   if (screen === 'result' && k === ' ' && session.kind !== 'guest') { e.preventDefault(); $('again').click(); return; }
-  if (screen !== 'table' || !view) return;
-  // The first-table card: Enter or Space on its own buttons act on them; elsewhere they (and Escape) close it.
-  if (introOpen && (k === 'Escape' || k === 'Enter' || k === ' ')) {
-    if (k !== 'Escape' && document.activeElement?.closest?.('.intro')) return;
+  if (screen !== 'table' || !view || overlay) return; // the table menu's own buttons take their keys themselves
+  // The first-table card: Enter or Space on its own buttons act on them; elsewhere they close it (as Escape does).
+  if (introOpen && (k === 'Enter' || k === ' ')) {
+    if (document.activeElement?.closest?.('.intro')) return;
     e.preventDefault(); closeIntro(); return;
   }
   if (view.phase === 'reveal' && (k === ' ' || k === 'Enter')) { e.preventDefault(); doContinue(); return; }
@@ -1089,10 +1188,16 @@ addEventListener('keydown', e => {
   else if (k === 's' || k === 'S') doExact();
   else if (k === 'a' || k === 'A') askAdvice();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { paused = true; } else { paused = false; last = performance.now(); acc = 0; } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { paused = true; if (!inRoom()) audio.sleep(); } else { paused = false; last = performance.now(); acc = 0; } });
 
 // ---------- loop: fixed 60 Hz step, logic at meta.tickRate (solo; rooms are paced by their clock) ----------
 const STEP = 1000 / 60, LOGIC_EVERY = Math.round(60 / L.meta.tickRate);
+// The table's ambience alone (sea, flames, turn glow) needs no more than about 30 frames a second; anything quicker is
+// drawn on every display frame. The margin keeps 60, 90 and 120 Hz screens on a steady division of their rate.
+const AMBIENT_MS = 1000 / 30 - 4;
+let lastDraw = -Infinity;
+// A solo table waits under the table menu; the first-table card holds only your own turn (the bots still play).
+const tableHeld = () => session === solo && (!!overlay || (introOpen && myTurn()));
 let acc = 0, last = performance.now(), steps = 0, paused = false, fps = 60, frames = 0, fpsT = last, shakeX = 0, shakeY = 0;
 function frame(now) {
   const dt = Math.min(250, now - last); last = now;
@@ -1100,11 +1205,15 @@ function frame(now) {
     acc += dt;
     while (acc >= STEP) {
       acc -= STEP; steps++;
-      // Solo rules step here; the first-table card holds your own turn clock (the bots still play) until it closes.
-      if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0 && !(introOpen && myTurn())) logicTick();
+      // Solo rules step here, unless the table is held.
+      if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0 && !tableHeld()) logicTick();
     }
   }
   frames++; if (now - fpsT >= 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
+  if (redraw || now - lastDraw >= AMBIENT_MS || renderer.animating(now)) { redraw = false; lastDraw = now; drawFrame(now); }
+  requestAnimationFrame(frame);
+}
+function drawFrame(now) {
   g.setTransform(pxScale, 0, 0, pxScale, 0, 0);
   if (view) {
     const hud = { ghost: myTurn() && legal(pick) ? { qty: pick.qty, face: pick.face } : null };
@@ -1114,11 +1223,11 @@ function frame(now) {
       shakeX = sh.x; shakeY = sh.y;
       $('seats').style.transform = shakeX || shakeY ? `translate(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px)` : '';
     }
-    if (screen === 'table') updateClock((steps % LOGIC_EVERY) / LOGIC_EVERY);
-  } else renderer.draw(idleView, now, { ghost: null });
-  requestAnimationFrame(frame);
+    if (screen === 'table') updateClock(tableHeld() ? 0 : (steps % LOGIC_EVERY) / LOGIC_EVERY);
+  } else renderer.draw(idleView, now, NO_HUD);
 }
 
+const NO_HUD = { ghost: null };
 // A quiet table behind the title screen.
 const idleView = (() => {
   const s = L.setup({ tick: 0, now: 0, random: mulberry(7) }, ['title']);
@@ -1241,6 +1350,8 @@ window.__omGame = {
   getStats: () => ({ fps, tick: inRoom() ? Math.floor(session.tickNow(0)) : state?.tick ?? 0, entities: view?.seats.length ?? 0, round: view?.round ?? 0, drawCalls: 1 }),
   // Room status for tests: no state, no secrets.
   getRoom: () => (inRoom() ? { kind: session.kind, code: roomCode, deal: seenDeal, status: session.kind === 'guest' ? session.room.status : session.room.mode, lobby: session.kind === 'host' ? session.room.lobby() : session.room.lobby } : { kind: 'solo' }),
+  // The Android app's Back button: true when the page took the step itself.
+  back: goBack,
   sendAction: a => { if (session === solo && screen !== 'table') startTable(); return send(a); },
   runSelfTests,
 };
@@ -1256,7 +1367,7 @@ const bootT = performance.now();
   if (p < 1) return requestAnimationFrame(preload);
   $('preload').classList.add('done'); $('start').disabled = false;
   if (screen !== 'loading') return;
-  screen = 'title'; $('start').focus({ preventScroll: true });
+  screen = 'title'; focusTitle();
   if (roomParam !== null) showJoin();
   else if (new URLSearchParams(location.search).has('autostart')) startTable();
 })();

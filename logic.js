@@ -553,6 +553,18 @@ function chooseAdvisorAction(state, idx) {
   return best ? moveAction(best) : { type: 'call' };
 }
 
+// The advisor's move for a view. viewFor runs ten times a second, but the move can only change when something happens
+// at the table, and everything that happens is an event (state.serial). One entry per state: only the seat on turn asks.
+const ADVICE = new WeakMap();
+function adviceFor(state, idx) {
+  let a = ADVICE.get(state);
+  if (!a || a.serial !== state.serial || a.idx !== idx) {
+    a = { serial: state.serial, idx, move: chooseAdvisorAction(state, idx) };
+    ADVICE.set(state, a);
+  }
+  return { ...a.move };
+}
+
 // ---------- bots: the same core, bent by temperament and mixed by chance ----------
 // Temperament shifts the move values (callBias on calling, risk on being caught,
 // lie for raises on faces the bot holds few of, push for raising the quantity,
@@ -1234,7 +1246,7 @@ export function viewFor(state, playerId, ctx) {
 
   let advice = null;
   if (you >= 0 && state.phase === 'bidding' && state.turn === you) {
-    advice = chooseAdvisorAction(state, you);
+    advice = adviceFor(state, you);
   }
 
   const players = {};

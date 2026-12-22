@@ -43,10 +43,12 @@
 
   <section id="check" class="panel">
     <h2>Checking the download</h2>
-    <p>Every release is signed with the same key. Its signing certificate SHA-256 is:</p>
+    <p>Releases up to 1.1.2 have the signing certificate SHA-256:</p>
     <code id="cert"><span>5944d562776111266e7c676c3fd4eda1</span><span>229994aac4218bb14a2c5fc1397adeff</span></code>
+    <p>Releases from 1.2.0 have:</p>
+    <code id="cert-new"><span>f5614c40e6ff92c8e2e685bb64b405f6</span><span>05c950763aba5d24c3f00e0dfeaa27e2</span></code>
     <p>With the Android SDK: <code class="cmd">apksigner verify --print-certs bluff-harbour.apk</code></p>
-    <p>Android also refuses to install an update signed with any other key.</p>
+    <p>Android refuses to install an update signed with a different key, so to move from 1.1.2 or older to 1.2.0, uninstall the old app first.</p>
   </section>
 
   <nav class="foot" aria-label="Bluff Harbour links">

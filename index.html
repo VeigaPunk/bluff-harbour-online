@@ -3,7 +3,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Bluff Harbour</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='14' height='14' rx='3' fill='%23f4ecd8' stroke='%231a1210'/%3E%3Ccircle cx='5' cy='5' r='1.5' fill='%231a1210'/%3E%3Ccircle cx='8' cy='8' r='1.5' fill='%231a1210'/%3E%3Ccircle cx='11' cy='11' r='1.5' fill='%231a1210'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./music.css"></head>
+<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./music.css">
+<!-- client.js's imports, named here so they download together instead of level by level. -->
+<link rel="modulepreload" href="./logic.js">
+<link rel="modulepreload" href="./src/render.js">
+<link rel="modulepreload" href="./src/layout.js">
+<link rel="modulepreload" href="./src/audio.js">
+<link rel="modulepreload" href="./src/ui.js">
+<link rel="modulepreload" href="./src/music.js">
+<link rel="modulepreload" href="./src/tracks.js">
+<link rel="modulepreload" href="./src/room.js">
+<link rel="modulepreload" href="./src/net.js">
+</head>
 <body>
 <div id="frame">
 <canvas id="game" width="960" height="540" aria-label="Tavern table: the cups, your dice and the chalk slate with the standing bid"></canvas>
@@ -13,6 +24,7 @@
   <div id="hud" aria-live="polite">
     <div id="hud-round"></div>
     <div id="hud-rules"></div>
+    <button id="btn-menu" aria-label="Table menu" aria-haspopup="dialog" title="Table menu (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
   </div>
   <div id="seats"></div>
   <div id="callout" hidden aria-live="polite"></div>
@@ -62,7 +74,10 @@
     <h1><span>Bluff</span> Harbour</h1>
     <p class="tag">Liar's dice at the dockside table</p>
     <div class="menu">
-      <button id="start" class="brass big">Play</button>
+      <div class="menu-pair">
+        <button id="resume" class="brass big" hidden>Resume table</button>
+        <button id="start" class="brass big">Play</button>
+      </div>
       <div class="menu-pair" id="lobby-pair" hidden>
         <button id="btn-lobby" class="ghost">Create lobby</button>
         <button id="btn-join" class="ghost">Join lobby</button>
@@ -92,6 +107,19 @@
     </div>
   </section>
 
+  <section id="tablemenu" class="screen" hidden role="dialog" aria-labelledby="tm-title" aria-describedby="tm-text">
+    <h2 id="tm-title"></h2>
+    <p id="tm-text" class="sub"></p>
+    <div class="menu">
+      <button id="tm-back" class="brass big">Back to the table</button>
+      <div class="menu-pair">
+        <button id="tm-how" class="ghost">How to Play</button>
+        <button id="tm-leave" class="ghost">Leave table</button>
+      </div>
+    </div>
+    <p id="tm-note" class="sub" aria-live="polite"></p>
+  </section>
+
   <section id="howto" class="screen" hidden>
     <h2>How to Play</h2>
     <ol>
@@ -103,7 +131,7 @@
       <li>Lose all your dice and you're out. The last player holding dice wins the table.</li>
     </ol>
     <p class="sub">Table setup: turn <b>Ones wild</b> off for plain counting, where ones are simply the lowest face. <b>Exact call</b> &mdash; say "Spot on" when the bid is exactly right: everyone else loses a die; miss and you lose one. <b>Table stakes</b> set how sharp the computer players are: Greenhorn, Harbour or Veteran.</p>
-    <p class="keys">Keys: &uarr;&darr; quantity &middot; &larr;&rarr; or 1&ndash;6 face &middot; Enter bid &middot; L liar &middot; S spot on &middot; A advice &middot; Space hurry the count, then next round &middot; M sound &middot; P music on/off &middot; N next track</p>
+    <p class="keys">Keys: &uarr;&darr; quantity &middot; &larr;&rarr; or 1&ndash;6 face &middot; Enter bid &middot; L liar &middot; S spot on &middot; A advice &middot; Space hurry the count, then next round &middot; Esc table menu &middot; M sound &middot; P music on/off &middot; N next track</p>
     <div class="menu"><button id="how-back" class="brass">Got it</button></div>
   </section>
 
@@ -126,7 +154,7 @@
       <div class="lb-panel">
         <div class="lb-head">At the table <span id="lobby-count" class="lb-dim"></span></div>
         <ul id="lobby-players"></ul>
-        <p class="lb-note">The host's browser runs the table: if the host closes the page, the table ends. Players connect directly, and some networks block that.</p>
+        <p class="lb-note">The host's device runs the table: if the host leaves, the table ends. Players connect directly, and some networks block that.</p>
       </div>
     </div>
     <div class="menu row">

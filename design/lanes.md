@@ -157,7 +157,7 @@ Draws: backdrop, table, props, per-seat cup and dice, the slate, the turn glow, 
 ## Audio contract (`src/audio.js`, L4)
 ```js
 export function createAudio() {
-  return { unlock(), setMuted(bool), isMuted(), sfx(name), music(on), setIntensity(0..1) };
+  return { unlock(), setMuted(bool), isMuted(), sfx(name), music(on), setIntensity(0..1), sleep() };
 }
 ```
 `sfx` names: `click, pick, bid, call, exact, rattle, lift, tally, tallyMiss, dieLost, splash, out, turn, tick, timeout, win, lose`. Unknown names are ignored. Everything synthesized in Web Audio; no files. Must not throw before `unlock()` or when AudioContext is missing.
@@ -165,7 +165,7 @@ export function createAudio() {
 ## Music contract (`src/music.js`, `src/tracks.js`, `music.css`)
 ```js
 export function createMusicPlayer({ mount, store, onState }) {
-  return { unlock(), setMuted(bool), toggle(), play(), pause(), next(), prev(), isPlaying(), setScene('intro' | 'table') };
+  return { unlock(), setMuted(bool), closePanel(), toggle(), play(), pause(), next(), prev(), isPlaying(), setScene('intro' | 'table') };
 }
 ```
 `src/tracks.js` exports `intro` (the title theme) and `tracks` (the table playlist), each `{ id, title, file, seconds, url }`; `url` is the asset-library URL as a complete string literal and is tried first, `file` in `assets-src/music/` is the local fallback. `onState({ playing, available, scene, track, title })`: `available` is false only when no table track can play; the client then plays the synthesized shanty. The player builds its own DOM inside `#music` and is styled only by `music.css` (prefix `mp-`).

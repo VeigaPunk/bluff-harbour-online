@@ -42,7 +42,7 @@ The player feels the squeeze because the game constantly hands them a bid that i
 - `temperaments` — per-bot call threshold and bluff rate.
 
 ## Scope
-Must have: solo table vs 1–5 bots, both house rules, title, How to Play, setup (bots, toggles), result screen with rank, best record in `localStorage` (`arcade.bluff-harbour.`), mute, synthesized SFX, and a music player: a title theme on the title screen and a five-track playlist at the table (dock beside the mute button, expandable panel, keys P and N), with the synthesized shanty as the fallback.
+Must have: solo table vs 1–5 bots, both house rules, title, How to Play, setup (bots, toggles), result screen with rank, best record in `localStorage` (`arcade.bluff-harbour.`), the unfinished solo table saved there at every event and offered as Resume on the title, a table menu (the round panel, Esc, or Back in the app) with the rules and a way out, mute, synthesized SFX, and a music player: a title theme on the title screen and a five-track playlist at the table (dock beside the mute button, expandable panel, keys P and N), with the synthesized shanty as the fallback.
 Lobby for real people: create a lobby, share the link, up to six people at one table with computer players filling the rest; the creator's browser hosts the table over WebRTC (see `design/room-play.md`). Published as a static site; hidden inside the Studio play page, where outside connections are blocked.
 Not this time: public matchmaking, accounts, chat, host migration, a relay server of our own, pass-and-play cover screen.
 
