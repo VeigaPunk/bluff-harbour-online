@@ -3,7 +3,7 @@
 
 import { parseRoomCode } from '../src/room.js';
 
-export const APK_URL = 'https://github.com/VeigaPunk/bluff-harbour-online/releases/latest/download/bluff-harbour.apk';
+export const APK_URL = 'https://github.com/VeigaPunk/bluff-harbour-online/raw/downloads/bluff-harbour.apk';
 export const PACKAGE = 'io.github.veigapunk.bluffharbour';
 
 // Valid room code from a query string ('?room=...'), else null (missing, malformed, hostile).
