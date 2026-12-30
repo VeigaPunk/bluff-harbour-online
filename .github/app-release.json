@@ -1,0 +1,13 @@
+{
+  "tag": "v1.2.1",
+  "title": "Bluff Harbour 1.2.1",
+  "notes": "Installs over 1.2.0 and keeps your data. Friends on 1.2.0, on the website and on the iPhone can sit at the same tables.\n\n## What is new\n\n- When your connection drops, your seat is kept: **Connection lost** shows the room code, and a button takes you back to your seat.\n- You can leave a slow join and try again right away.\n- Enter and Space press the button you are on, and no longer place a bid or skip a reveal by mistake.\n- Screen readers announce bids, calls and results as they happen, with the turn, the standing bid and everyone's dice.\n- The playlist, the table menu and the bid picker have larger touch areas that no longer overlap, and the playlist closes when you leave the table.\n- The computer players' cards are easier to read.\n- Sound effects stay quiet while the app is in the background.\n- Resuming a table with a damaged save no longer stops the game.\n\nSHA-256:\n- `bluff-harbour.apk`: `f1d35f8efadc771092e14c05c2662666dcb6b7acc75eab152aa62a950b48db84`\n",
+  "files": [
+    {
+      "name": "bluff-harbour.apk",
+      "branch": "downloads",
+      "path": "bluff-harbour.apk",
+      "sha256": "f1d35f8efadc771092e14c05c2662666dcb6b7acc75eab152aa62a950b48db84"
+    }
+  ]
+}
