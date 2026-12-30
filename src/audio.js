@@ -1011,7 +1011,7 @@ export function createAudio({ library = false } = {}) {
   function sfx(name, pan) {
     const bus = sfxBus;
     try {
-      if (!ctx || muted || asleep || ctx.state === 'closed') return;
+      if (!ctx || muted || asleep || docHidden() || ctx.state === 'closed') return;
       if (typeof name !== 'string') return;
       if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
       const fn = SFX[name];

@@ -137,9 +137,12 @@ let overlay = null, closeArmed = false;
 
 const SCREENS = ['title', 'setup', 'howto', 'result', 'lobby', 'join', 'notice'];
 function setScreen(name) {
-  setOverlay(null);
   screen = name;
+  setOverlay(null);
+  ost.closePanel();
   stage.dataset.screen = name;
+  setText($('sr'), '');
+  if (name !== 'table' && name !== 'result') setText($('sr-status'), '');
   for (const id of SCREENS) $(id).hidden = id !== name;
   const table = name === 'table' || name === 'result';
   $('seats').hidden = !table;
@@ -190,6 +193,13 @@ function saveTable() {
   if (session !== solo || !state) return;
   store.set('table', state.phase === 'over' ? null : { v: SAVE_VERSION, state, tally, decisions });
 }
+// Whether a saved decision still has everything the result screen's review reads from it.
+const goodBid = b => !!b && Number.isInteger(b.qty) && b.face >= 1 && b.face <= 6;
+function goodDecision(d) {
+  if (!d || !Number.isInteger(d.round) || !['bid', 'call', 'exact', 'timeout'].includes(d.type) || (d.type === 'bid' && !goodBid(d))) return false;
+  if (d.advice && !(d.advice.type === 'bid' ? goodBid(d.advice) : ['call', 'exact'].includes(d.advice.type))) return false;
+  return !d.outcome || (goodBid(d.outcome.bid) && Number.isInteger(d.outcome.count));
+}
 // The saved table, or null when there is none or this version cannot play it on (checked on a copy).
 function savedTable() {
   const t = store.get('table', null);
@@ -199,7 +209,9 @@ function savedTable() {
     const v = L.viewFor(s, SELF, sctx);
     if ((v.phase !== 'bidding' && v.phase !== 'reveal') || v.you < 0 || !(v.seats[v.you].count > 0 || v.phase === 'reveal')) return null;
     L.viewFor(L.applyAction(s, null, { type: 'tick' }, sctx), SELF, sctx);
-    return t;
+    const cleanTally = { calls: 0, callsRight: 0, bids: 0, caught: 0 };
+    for (const k of Object.keys(cleanTally)) if (Number.isFinite(t.tally[k])) cleanTally[k] = t.tally[k];
+    return { ...t, tally: cleanTally, decisions: t.decisions.filter(goodDecision) };
   } catch { return null; }
 }
 function resumeTable() {
@@ -240,6 +252,7 @@ function setOverlay(o) {
     $('tm-title').textContent = title; $('tm-text').textContent = text; $('tm-note').textContent = note; $('tm-leave').textContent = leave;
     (was === 'help' ? $('tm-how') : $('tm-back')).focus({ preventScroll: true });
   } else if (o === 'help') $('how-back').focus({ preventScroll: true });
+  else if (!o && (was === 'menu' || was === 'help') && screen === 'table') $('btn-menu').focus({ preventScroll: true });
   updateTips();
 }
 function openMenu() { if (screen === 'table' && !introOpen) setOverlay('menu'); }
@@ -326,6 +339,7 @@ function refresh() {
     onEvent(e, skip, playout);
   });
   updateHud();
+  refreshStatus();
   if (pending && (view.phase !== 'bidding' || view.turn !== view.you || view.round !== pending.round || view.history.length !== pending.hist)) clearPending();
   updatePicker(prevPhase);
   if (myTurn() && view.advice) turnInfo = { round: view.round, bid: view.bid, advice: view.advice };
@@ -450,6 +464,7 @@ function onEvent(e, quiet, playout = false) {
       break;
     case 'bid':
       plates.say(e.seat, [`${e.qty} \u00d7 `, dieFace(e.face)], '', 0);
+      setText($('sr'), `${seatName(e.seat)} ${e.seat === me ? 'bid' : 'bids'} ${bidText(e.qty, e.face)}.`);
       audio.sfx('bid', seatPan(e.seat));
       if (e.seat === me) tally.bids++;
       break;
@@ -458,6 +473,7 @@ function onEvent(e, quiet, playout = false) {
       plates.say(e.seat, 'Liar!', 'liar', 2600);
       audio.sfx('call', seatPan(e.seat));
       callout(`${seatName(e.seat)} ${e.seat === me ? 'call' : 'calls'} ${e.target === me ? 'you' : seatName(e.target)} a liar!`, 'red', 1500);
+      setText($('sr'), `${seatName(e.seat)} ${e.seat === me ? 'call' : 'calls'} ${e.target === me ? 'you' : seatName(e.target)} a liar.`);
       if (e.target === me) buzz(20);
       if (e.seat === me) tally.calls++;
       break;
@@ -466,6 +482,7 @@ function onEvent(e, quiet, playout = false) {
       plates.say(e.seat, 'Spot on!', 'spot', 2600);
       audio.sfx('exact', seatPan(e.seat));
       callout(`${seatName(e.seat)} ${e.seat === me ? 'say' : 'says'} it's spot on!`, 'good', 1500);
+      setText($('sr'), `${seatName(e.seat)} ${e.seat === me ? 'say' : 'says'} it's spot on.`);
       if (e.seat === me) tally.calls++;
       break;
     case 'lift': {
@@ -474,6 +491,7 @@ function onEvent(e, quiet, playout = false) {
       for (let k = 0; k < e.count; k++) cue('tally', p.tallyStart + k * p.step, () => audio.sfx('tally'));
       if (e.count === 0) cue('tally', p.tallyStart, () => audio.sfx('tallyMiss'));
       const r = view.reveal, why = whyLine(e);
+      if (why) setText($('sr'), why);
       cue('verdict', revealDelay(), () => {
         if (screen !== 'table') return;
         if (r?.kind === 'exact') callout(e.correct ? `Exactly ${e.count}! Spot on!` : `${e.count}, not ${e.qty}. Missed!`, e.correct ? 'good' : 'red', 2200);
@@ -496,12 +514,14 @@ function onEvent(e, quiet, playout = false) {
     case 'out':
       cue('out', revealDelay() + 900, () => {
         audio.sfx('out'); callout(e.seat === me ? 'Your cup is empty. You are out!' : `${seatName(e.seat)} is out!`, 'red', 2000);
+        if (screen === 'table') setText($('sr'), e.seat === me ? 'Your cup is empty. You are out.' : `${seatName(e.seat)} is out.`);
         if (e.seat === me) buzz([60, 50, 90]);
       });
       break;
     case 'timeout':
       audio.sfx('timeout');
       callout(e.seat === me ? 'Too slow! The clock takes a die.' : `${seatName(e.seat)} ran out of time.`, 'red', 2000);
+      setText($('sr'), e.seat === me ? 'Too slow! The clock takes a die.' : `${seatName(e.seat)} ran out of time.`);
       break;
   }
 }
@@ -602,6 +622,8 @@ function paintPicker() {
   setDisabled($('qty-up'), !mine || pick.qty + 1 > view.totalDice);
   setDisabled($('btn-bid'), !mine || !legal(pick));
   setText($('btn-bid'), view.bid ? 'Raise' : 'Bid');
+  const bidLabel = `${view.bid ? 'Raise to' : 'Bid'} ${bidText(pick.qty, pick.face)}`;
+  if ($('btn-bid').getAttribute('aria-label') !== bidLabel) $('btn-bid').setAttribute('aria-label', bidLabel);
   setDisabled($('btn-call'), !mine || !view.bid);
   setHidden($('btn-exact'), !view.rules.exactCall);
   setDisabled($('btn-exact'), !mine || !view.bid);
@@ -732,7 +754,24 @@ function chooseStakes(k) {
 function announceTurn() {
   const me = view.seats[view.you], b = view.bid;
   const dice = (me?.dice || []).slice().sort((x, y) => x - y).join(', ');
-  $('sr').textContent = `Your turn. Your dice: ${dice}. ` + (b ? `Bid to beat: ${bidText(b.qty, b.face)}, by ${seatName(b.seat)}.` : 'You open the bidding.');
+  setText($('sr'), `Your turn. Your dice: ${dice}. ` + (b ? `Bid to beat: ${bidText(b.qty, b.face)}, by ${seatName(b.seat)}.` : 'You open the bidding.'));
+}
+
+// Non-live table snapshot for exploring the screen at any time (live announcements above stay concise).
+function refreshStatus() {
+  if (view && (view.phase !== 'bidding' || view.turn !== view.you) && $('sr').textContent.startsWith('Your turn')) setText($('sr'), '');
+  const el = $('sr-status');
+  if (!view || (screen !== 'table' && screen !== 'result')) { setText(el, ''); return; }
+  const b = view.bid, me = view.you;
+  const turn = view.phase === 'bidding' ? (view.turn === me ? 'Your turn' : `Turn: ${seatName(view.turn)}`)
+    : view.phase === 'reveal' ? 'Cups lifted' : 'Table over';
+  const parts = [`Round ${view.round}. ${turn}.`, b ? `Standing bid: ${bidText(b.qty, b.face)} by ${seatName(b.seat)}.` : 'No bid yet.'];
+  if (me >= 0 && view.seats[me]) {
+    const dice = (view.seats[me].dice || []).slice().sort((x, y) => x - y);
+    parts.push(`Your dice: ${dice.length ? dice.join(', ') : 'none'}.`);
+  }
+  parts.push('Dice left: ' + view.seats.map((s, i) => `${seatName(i)} ${s.count}`).join(', ') + '.');
+  setText(el, parts.join(' '));
 }
 
 // ---------- result ----------
@@ -956,7 +995,7 @@ async function joinLobby() {
   } catch (e) {
     if (attempt === joinAttempt) showNotice('Could not join', failureText(e, 'guest'), () => { setScreen('join'); joinLobby(); });
   } finally {
-    $('join-go').disabled = false; $('join-name').disabled = false; $('join-input').disabled = false;
+    if (attempt === joinAttempt) { $('join-go').disabled = false; $('join-name').disabled = false; $('join-input').disabled = false; }
   }
 }
 
@@ -979,15 +1018,16 @@ function onRoom() {
 }
 
 function roomEnded(r) {
-  // A guest whose own network dropped sees the same close as a host leaving; its saved seat stays so the link rejoins.
-  const reason = r.reason, offline = navigator.onLine === false;
+  // A dropped link is not the host closing the table: the saved seat stays so Retry can take it back.
+  const reason = r.reason, offline = navigator.onLine === false, code = roomCode;
   if ((reason === 'host-left' || reason === 'closed') && !offline) store.set('room', null);
   leaveRoom();
   if (reason === 'full') showNotice('The table is full', `Six people are already in this lobby. Ask the host to make room, or play solo.`);
   else if (reason === 'replaced') showNotice('Playing in another tab', 'You opened this table in another tab or window. Your seat moved there.');
   else if (reason === 'version') showNotice('Different version', 'The host is running a different version of Bluff Harbour. ' + (inApp ? 'Update the app and try again.' : 'Reload the page and try again.'));
   else if (reason === 'lost') showNotice('Could not join', 'The connection to the host closed before you got in. Try the link again.');
-  else if (offline) showNotice('Connection lost', 'This device went offline, so it left the table. When you are back online, open the invite link again to take your seat back.');
+  else if (offline) showNotice('Connection lost', `This device went offline, so it left the table${code ? ` (room ${code})` : ''}. When you are back online, ${code ? 'tap Try again' : 'open the invite link again'} to take your seat back.`, code ? () => { joinCode = code; joinManual = false; showJoin(false); } : undefined);
+  else if (reason === 'dropped') showNotice('Connection lost', 'The link to the host dropped. Try again to take your seat back.', () => { setScreen('join'); joinLobby(); });
   else showNotice('The host left', 'The table is closed. Thanks for playing!');
 }
 
@@ -1113,6 +1153,7 @@ function showJoin(manual = false) {
   $('join-code').textContent = joinCode || '';
   $('join-name').value = savedName();
   $('join-status').textContent = '';
+  $('join-go').disabled = false; $('join-name').disabled = false; $('join-input').disabled = false;
   $('join-input').removeAttribute('aria-invalid');
   if (manual) { $('join-input').value = ''; setScreen('join'); $('join-input').focus(); return; }
   if (!joinCode) { showNotice('That link looks broken', 'The room code in the link is missing or malformed. Ask the host for a fresh link, or play solo.'); return; }
@@ -1165,6 +1206,8 @@ addEventListener('keydown', e => {
     return;
   }
   if (k === 'Escape') { if (goBack()) e.preventDefault(); return; }
+  const focusedButton = document.activeElement?.closest?.('button');
+  if ((k === 'Enter' || k === ' ') && focusedButton && !focusedButton.disabled) return;
   if (screen === 'howto' && k === 'Enter') { e.preventDefault(); $('how-back').click(); return; }
   if (screen === 'result' && k === ' ' && session.kind !== 'guest') { e.preventDefault(); $('again').click(); return; }
   if (screen !== 'table' || !view || overlay) return; // the table menu's own buttons take their keys themselves
@@ -1183,7 +1226,7 @@ addEventListener('keydown', e => {
     for (let f = pick.face + dir; f >= 1 && f <= 6; f += dir) if (faceSelectable(f)) { setFace(f); break; }
   }
   else if (/^[1-6]$/.test(k)) setFace(+k);
-  else if (k === 'Enter') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON' && document.activeElement !== document.body) return; doBid(); }
+  else if (k === 'Enter') { e.preventDefault(); doBid(); }
   else if (k === 'l' || k === 'L') doCall();
   else if (k === 's' || k === 'S') doExact();
   else if (k === 'a' || k === 'A') askAdvice();
@@ -1198,20 +1241,26 @@ const AMBIENT_MS = 1000 / 30 - 4;
 let lastDraw = -Infinity;
 // A solo table waits under the table menu; the first-table card holds only your own turn (the bots still play).
 const tableHeld = () => session === solo && (!!overlay || (introOpen && myTurn()));
-let acc = 0, last = performance.now(), steps = 0, paused = false, fps = 60, frames = 0, fpsT = last, shakeX = 0, shakeY = 0;
+let acc = 0, last = performance.now(), steps = 0, paused = false, fps = 60, frames = 0, fpsT = last, shakeX = 0, shakeY = 0, frameFailed = false;
 function frame(now) {
-  const dt = Math.min(250, now - last); last = now;
-  if (!paused) {
-    acc += dt;
-    while (acc >= STEP) {
-      acc -= STEP; steps++;
-      // Solo rules step here, unless the table is held.
-      if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0 && !tableHeld()) logicTick();
+  try {
+    const dt = Math.min(250, now - last); last = now;
+    if (!paused) {
+      acc += dt;
+      while (acc >= STEP) {
+        acc -= STEP; steps++;
+        // Solo rules step here, unless the table is held.
+        if (screen === 'table' && session === solo && state && view.phase !== 'over' && steps % LOGIC_EVERY === 0 && !tableHeld()) logicTick();
+      }
     }
+    frames++; if (now - fpsT >= 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
+    if (redraw || now - lastDraw >= AMBIENT_MS || renderer.animating(now)) { redraw = false; lastDraw = now; drawFrame(now); }
+    frameFailed = false;
+  } catch (err) {
+    if (!frameFailed) { frameFailed = true; console.error('Bluff Harbour frame error', err); }
+  } finally {
+    requestAnimationFrame(frame);
   }
-  frames++; if (now - fpsT >= 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
-  if (redraw || now - lastDraw >= AMBIENT_MS || renderer.animating(now)) { redraw = false; lastDraw = now; drawFrame(now); }
-  requestAnimationFrame(frame);
 }
 function drawFrame(now) {
   g.setTransform(pxScale, 0, 0, pxScale, 0, 0);

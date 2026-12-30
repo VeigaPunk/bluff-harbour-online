@@ -90,14 +90,14 @@ button.big { font: bold 20px var(--body); letter-spacing: 1.5px; padding: 10px 3
 .plate.self { min-width: 120px; }
 .plate.lost { animation: lost .6s; }
 @keyframes lost { 0%,100% { transform: translate(-50%,-50%); } 20% { transform: translate(calc(-50% - 6px),-50%); background-color: #7a2018; } 60% { transform: translate(calc(-50% + 6px),-50%); } }
-.bubble { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%) scale(.6); opacity: 0;
+.bubble { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%) scale(.6); opacity: 0; visibility: hidden;
   padding: 4px 11px; border: 3px solid var(--ink); border-radius: var(--r-lg); background: var(--parch); color: var(--ink);
   box-shadow: 0 3px 0 rgba(0,0,0,.45), inset 0 -3px 0 rgba(120,90,50,.18);
-  font: bold 14px var(--body); white-space: nowrap; transition: transform .14s var(--ease-pop), opacity .12s; }
+  font: bold 14px var(--body); white-space: nowrap; transition: transform .14s var(--ease-pop), opacity .12s, visibility .12s; }
 .bubble::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -7px; border: 7px solid transparent; border-top-color: var(--ink); }
 .plate.below .bubble { bottom: auto; top: calc(100% + 8px); }
 .plate.below .bubble::after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: var(--ink); }
-.bubble.show { transform: translateX(-50%) scale(1); opacity: 1; }
+.bubble.show { transform: translateX(-50%) scale(1); opacity: 1; visibility: visible; }
 /* A plate lifted clear of the bid picker speaks to its left, so its bubble does not cover the plate above it. */
 .plate.aside .bubble { left: auto; right: calc(100% + 10px); bottom: auto; top: 50%; transform: translateY(-50%) scale(.6); }
 .plate.aside .bubble.show { transform: translateY(-50%) scale(1); }
@@ -248,8 +248,7 @@ button.stake.on { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); bo
 .botcard .tp { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--brass); }
 .botcard .ds { font-size: 12px; line-height: 1.3; color: var(--dim); margin-top: 3px; min-height: 31px; }
 .botcard.on { background: rgba(92,58,24,.96); box-shadow: 0 0 0 3px var(--brass-hi), 0 3px 0 rgba(0,0,0,.5); }
-.botcard:not(.on) { opacity: .55; }
-@media (hover: hover) { .botcard:not(.on):hover { opacity: .85; } }
+.botcard:not(.on) { background: rgba(22,14,9,.96); border-color: #2b1b12; box-shadow: 0 3px 0 rgba(0,0,0,.5); }
 .botcard:active { filter: brightness(1.15); }
 .toggles { display: flex; gap: 14px; margin: 4px 0 6px; }
 .toggle { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; width: 330px; padding: 8px 10px; text-align: left; cursor: pointer;
@@ -378,6 +377,7 @@ button.stake.on { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); bo
   .menu button::after { inset: -9px -10px; }
   #btn-continue { min-height: 48px; }
   #btn-continue::after { inset: -11px; }
+  #btn-menu::after { inset: -6px -14px -12px -6px; }
   #mute { right: 6px; width: 44px; }
   #mute::after { inset: -11px -9px -17px -11px; }
 
@@ -399,7 +399,7 @@ button.stake.on { background: linear-gradient(#ecc576, #c6923e 55%, #b07f32); bo
   .pk-acts button::after { inset: -11px -6px; }
   .pk-foot { gap: 10px; }
   #btn-advice { min-height: 40px; padding: 4px 10px; font-size: 12px; }
-  #btn-advice::after { inset: -11px -8px; }
+  #btn-advice::after { inset: -11px -5px; }
   /* Rule text the player reads mid-turn grows a step on a phone (the picker is wider there). */
   #picker #pk-hint { font-size: 13px; }
   .plate .tp { font-size: 12px; }

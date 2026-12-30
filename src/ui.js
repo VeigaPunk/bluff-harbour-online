@@ -10,6 +10,8 @@ const PIPS = {
 export function dieFace(face) {
   const d = document.createElement('span');
   d.className = 'df';
+  d.setAttribute('role', 'img');
+  d.setAttribute('aria-label', `Die face ${face}`);
   for (const [x, y] of PIPS[face] || []) { const i = document.createElement('i'); i.style.left = x + '%'; i.style.top = y + '%'; d.append(i); }
   return d;
 }
@@ -41,6 +43,7 @@ export class SeatPlates {
       const el = document.createElement('div');
       el.className = 'plate' + (i === view.you ? ' self' : '');
       for (const c of ['bubble', 'nm', 'tp', 'pips']) { const d = document.createElement('div'); d.className = c; el.append(d); }
+      el.querySelector('.pips').setAttribute('role', 'img');
       el.querySelector('.nm').textContent = s.name;
       this.root.append(el);
       // Placement uses the plate's real size: a 16-character name makes it wider.
@@ -77,6 +80,7 @@ export class SeatPlates {
       const want = `${s.count}/${startDice}`;
       if (pips.dataset.v !== want) {
         pips.dataset.v = want;
+        pips.setAttribute('aria-label', `${s.count} ${s.count === 1 ? 'die' : 'dice'}`);
         pips.replaceChildren(...Array.from({ length: startDice }, (_, k) => { const p = document.createElement('span'); p.className = 'pip' + (k < s.count ? '' : ' gone'); return p; }));
       }
     });

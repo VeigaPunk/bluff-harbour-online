@@ -343,13 +343,13 @@ section('ticks from elapsed time');
   let pumps = 1;
   while (w.host.state.phase !== 'over' && w.host.state.tick < t0 + 1200 && pumps < 10) { w.host.pump(); pumps++; }
   check(w.host.state.phase === 'over' || w.host.state.tick === t0 + 1200, 'long stall fully caught up within ' + pumps + ' pumps (tick ' + w.host.state.tick + ', phase ' + w.host.state.phase + ')');
-  // A guest that hears nothing for longer than the silence limit sees the host gone; a host drops a silent guest.
+  // A guest that hears nothing for longer than the silence limit sees a dropped link, so it can resume its seat; a host drops a silent guest.
   const w2 = world({ seed: 52 });
   const g = w2.join('Anne');
   w2.host.deal(); w2.flush();
   w2.stall(LIMITS.silenceMs + 1);
   g.guest.pulse(); w2.flush();
-  check(g.guest.status === 'closed' && g.guest.reason === 'host-left', 'silent host: guest shows the host left');
+  check(g.guest.status === 'closed' && g.guest.reason === 'dropped', 'silent host: guest sees a dropped connection');
   w2.host.pump(); w2.flush();
   check(w2.host.state.seats[seatOf(w2.host, g.guest.id)].connected === false, 'silent guest: host marks the seat away');
   // The host closing ends the table for guests.
@@ -357,6 +357,15 @@ section('ticks from elapsed time');
   const g3 = w3.join('Anne');
   w3.host.close(); w3.flush();
   check(g3.guest.status === 'closed' && g3.guest.reason === 'host-left', 'host close: guest sees the table closed');
+  // A channel drop after joining is also a dropped connection, and a fresh guest with the secret gets the seat back.
+  const w4 = world({ seed: 54 });
+  const g4 = w4.join('Anne');
+  w4.host.deal(); w4.flush();
+  const id4 = g4.guest.id, secret4 = g4.guest.secret;
+  g4.guest.dropped();
+  check(g4.guest.status === 'closed' && g4.guest.reason === 'dropped', 'channel drop: guest sees a dropped connection');
+  const back4 = w4.join('Anne', secret4);
+  check(back4.guest.id === id4 && back4.guest.view.you >= 0, 'after a dropped connection, the secret restores the seat');
 }
 
 section('room codes: generated, typed and pasted');
