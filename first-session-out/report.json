@@ -1,0 +1,110 @@
+{
+  "size": "960x540",
+  "touch": false,
+  "reduced": false,
+  "errors": [],
+  "failed": [],
+  "cancelled": [],
+  "steps": [
+    "title ready",
+    "Play pressed: first-table card shown",
+    "chose Greenhorn on the card: table rules.stakes = greenhorn",
+    "card closed; tips visible: dice false, slate false, pick true",
+    "first move by the picker (bid); tips now: dice false, pick false",
+    "skipped a reveal: the verdict showed 321 ms after the press (phase still reveal)",
+    "called Liar! in round 2: 7 frames with the table offset (first at 122 ms)",
+    "session ended on screen \"result\" (loss), round 18",
+    "runSelfTests: hiddenDice pass, bidsOnlyRise pass, oneDiePerChallenge pass, eliminatedNeverAct pass, endsWithOneSeat pass, pickerOnlyLegal pass, liveTable pass",
+    "page errors 0; failed requests 0; media range requests cancelled by the browser 0"
+  ],
+  "why": [
+    "Bid: 18 ones. Found 4 ones. Wren Calloway loses a die. The Old Salt would have done the same.",
+    "Bid: 5 sixes. Found 4 sixes + 3 wild ones. You lose a die. The Old Salt would have bid 6 fives.",
+    "Bid: 11 twos. Found 4 twos + 1 wild one. Captain Ferrow loses a die.",
+    "Bid: 17 twos. Found 3 twos. Wren Calloway loses a die. The Old Salt would have done the same.",
+    "Bid: 10 fives. Found 4 fives + 1 wild one. Wren Calloway loses a die. The Old Salt would have done the same.",
+    "Bid: 14 fours. Found 2 fours + 4 wild ones. Wren Calloway loses a die. The Old Salt would have done the same.",
+    "Bid: 8 twos. Found 3 twos + 1 wild one. Wren Calloway loses a die. The Old Salt would have done the same.",
+    "Bid: 3 ones. Found 2 ones. Captain Ferrow loses a die. The Old Salt would have done the same.",
+    "Bid: 5 fours. Found 2 fours + 3 wild ones. Old Mags loses a die. That was the Old Salt’s bid too.",
+    "Bid: 4 ones. Found 3 ones. Captain Ferrow loses a die. The Old Salt would have done the same.",
+    "Bid: 9 twos. Found 0 twos + 3 wild ones. Captain Ferrow loses a die. The Old Salt would have done the same.",
+    "Bid: 5 sixes. Found 2 sixes + 2 wild ones. Captain Ferrow loses a die. The Old Salt would have done the same.",
+    "Bid: 3 fives. Found 1 five + 2 wild ones. You lose a die. The Old Salt would have done the same.",
+    "Bid: 4 threes. Found 3 threes + 2 wild ones. You lose a die. The Old Salt would have done the same.",
+    "Bid: 3 fives. Found 0 fives + 2 wild ones. Old Mags loses a die. The Old Salt would have done the same.",
+    "Bid: 1 one. Found 1 one. Old Mags loses a die. That was the Old Salt’s bid too.",
+    "Bid: 1 one. Found 0 ones. You lose a die. That was the Old Salt’s bid too.",
+    "Bid: 2 twos. Found 2 twos. You lose a die. The Old Salt would have done the same."
+  ],
+  "skip": {
+    "phase": "reveal",
+    "verdictMs": 321
+  },
+  "call": {
+    "frames": 8,
+    "shakenFrames": 7,
+    "firstShakeMs": 122,
+    "lastShakeMs": 296,
+    "sample": [
+      [
+        122,
+        "translate(-0.05px, -1.05px)"
+      ],
+      [
+        135,
+        "translate(0.3px, -0.1px)"
+      ],
+      [
+        178,
+        "translate(-0.09px, -0.32px)"
+      ],
+      [
+        193,
+        "translate(0.09px, -0.45px)"
+      ]
+    ]
+  },
+  "review": [
+    "You chose like the Old Salt on 28 of 29 turns (raise, call or spot on).",
+    "Round 2: you called 5 sixes a lie, and there were 7. The Old Salt would have bid 6 fives.",
+    "Round 18: you called 2 twos a lie, and there were 2. The Old Salt would have done the same."
+  ],
+  "selfTests": {
+    "hiddenDice": {
+      "pass": true,
+      "detail": "others' dice null: true; view unchanged when hidden dice change: true"
+    },
+    "bidsOnlyRise": {
+      "pass": true,
+      "detail": "25 scratch games "
+    },
+    "oneDiePerChallenge": {
+      "pass": true,
+      "detail": "dice never increased: true"
+    },
+    "eliminatedNeverAct": {
+      "pass": true,
+      "detail": "ok"
+    },
+    "endsWithOneSeat": {
+      "pass": true,
+      "detail": "25 games in 919 ms"
+    },
+    "pickerOnlyLegal": {
+      "pass": true,
+      "detail": "18 tables, 1909 selectable bids (196 on wild ones), 23 faces with no legal raise, 0 illegal, 0 button mismatches"
+    },
+    "liveTable": {
+      "pass": true,
+      "detail": "1211 views, 18 challenges resolved, leaks 0, falling bids 0, dice increases 0"
+    }
+  },
+  "stakesFromCard": "greenhorn",
+  "reachedResult": true,
+  "resultText": [
+    "The table is lost",
+    "2nd of 4 — Bosun",
+    "Old Mags took the table. 18 rounds · 15 bids · 10 of 14 calls right"
+  ]
+}

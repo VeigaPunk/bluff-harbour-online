@@ -383,7 +383,7 @@ export function createGuest({ channel, name, resume, now }) {
   const guest = {
     onChange: null,
     status: 'joining',      // joining | lobby | table | refused | closed
-    reason: null,           // refuse reason, or 'host-left' / 'lost' once closed
+    reason: null,           // refuse reason, or 'host-left' / 'dropped' / 'lost' once closed
     id: null, secret: null, lobby: null, view: null, deal: 0, viewAt: 0, nack: null,
   };
   let lastHeard = now(), lastSent = now();
@@ -429,11 +429,11 @@ export function createGuest({ channel, name, resume, now }) {
       }
       changed();
     },
-    dropped() { end('closed', guest.status === 'joining' ? 'lost' : 'host-left'); },
+    dropped() { end('closed', guest.status === 'joining' ? 'lost' : 'dropped'); },
     pulse() {
       const t = now();
       if (guest.status === 'refused' || guest.status === 'closed') return;
-      if (t - lastHeard > LIMITS.silenceMs) { end('closed', 'host-left'); return; }
+      if (t - lastHeard > LIMITS.silenceMs) { end('closed', 'dropped'); return; }
       if (t - lastSent > LIMITS.pingMs) out('ping', {});
     },
     act(a) { const c = cleanAction(a); if (!c) return false; out('act', { a: c }); return true; },
