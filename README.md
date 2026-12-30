@@ -1,4 +1,4 @@
-# Bluff Harbour 1.2.0 downloads
+# Bluff Harbour 1.2.1 downloads
 
 This branch holds the signed app only. The rest of the project is on [`main`](https://github.com/VeigaPunk/bluff-harbour-online).
 
